@@ -7,6 +7,12 @@ export { default as SafetyBanner } from "./SafetyBanner";
 export { default as StepGuide } from "./StepGuide";
 export { default as useClientMounted } from "./useClientMounted";
 export {
+  default as ThreeStage,
+  createLabelSprite,
+  updateLabelSprite,
+  disposeObject3D,
+} from "./ThreeStage";
+export {
   SimulationProvider,
   useSimulationContext,
 } from "./SimulationContext";

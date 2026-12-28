@@ -205,20 +205,6 @@ export default function SimulationShell({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
-          {onToggleRun && (
-            <button
-              type="button"
-              onClick={onToggleRun}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors sm:text-sm ${
-                isRunning
-                  ? "bg-accent-orange hover:bg-orange-600"
-                  : "bg-primary hover:bg-primary-hover"
-              }`}
-            >
-              {isRunning ? "⏸ Tạm dừng" : "▶ Chạy mô phỏng"}
-            </button>
-          )}
-
           {onRecord && (
             <button
               type="button"
@@ -334,6 +320,22 @@ export default function SimulationShell({
                   {controlsTitle}
                 </h3>
                 <div className="mt-3 space-y-3">{controls}</div>
+              </div>
+            )}
+
+            {onToggleRun && (
+              <div className="rounded-2xl border border-border/80 bg-surface p-3.5 shadow-2xs">
+                <button
+                  type="button"
+                  onClick={onToggleRun}
+                  className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-all sm:text-sm ${
+                    isRunning
+                      ? "bg-accent-orange hover:bg-orange-600"
+                      : "bg-primary hover:bg-primary-hover active:scale-[0.99]"
+                  }`}
+                >
+                  {isRunning ? "⏸ Tạm dừng mô phỏng" : "▶ Chạy mô phỏng"}
+                </button>
               </div>
             )}
 
