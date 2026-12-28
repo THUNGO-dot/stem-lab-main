@@ -1,16 +1,38 @@
 "use client";
 
+import { useMemo } from "react";
 import Link from "next/link";
+import {
+  getSimulationActivityProgress,
+  markSimulationActivityCompleted,
+  resetSimulationActivityProgress,
+  toggleSimulationActivityCompleted,
+  useLessonProgressStore,
+} from "@/lib/lessonProgress";
 import ActivityTabs from "./ActivityTabs";
 import SafetyBanner from "./SafetyBanner";
+import { useSimulationContext } from "./SimulationContext";
 import StepGuide from "./StepGuide";
 
+const SINGLE_ACTIVITY_ID = "__main__";
+
+function shortActivityName(act, index) {
+  const raw =
+    act?.shortTitle || act?.title || act?.label || `Thí nghiệm ${index + 1}`;
+  return raw
+    .replace(/^Hoạt động\s*\d+\s*[:.-]\s*/i, "")
+    .replace(/^\d+\s*[.:-]\s*/, "")
+    .trim();
+}
+
 export default function SimulationShell({
+  experimentId: propExperimentId,
   title,
   subtitle,
   badge,
   backHref,
   backLabel = "Quay lại danh sách bài học",
+  embedded = true,
   activities,
   activeActivityId,
   onActivityChange,
@@ -34,20 +56,136 @@ export default function SimulationShell({
   bottomPanel,
   children,
 }) {
+  const simCtx = useSimulationContext();
+  const resolvedExperimentId =
+    propExperimentId || simCtx?.experiment?.id || null;
+
+  const progressStore = useLessonProgressStore();
+
+  const normalizedActivities = useMemo(() => {
+    if (Array.isArray(activities) && activities.length > 0) {
+      return activities;
+    }
+    return [
+      {
+        id: SINGLE_ACTIVITY_ID,
+        title: title || "Thí nghiệm mô phỏng",
+      },
+    ];
+  }, [activities, title]);
+
+  const hasMultipleActivities =
+    Array.isArray(activities) && activities.length > 1;
+
+  const allActivityIds = useMemo(
+    () => normalizedActivities.map((act) => act.id),
+    [normalizedActivities]
+  );
+
+  const currentActivityIndex = useMemo(() => {
+    if (!hasMultipleActivities) return 0;
+    const foundIdx = normalizedActivities.findIndex(
+      (act) => act.id === activeActivityId
+    );
+    return foundIdx >= 0 ? foundIdx : 0;
+  }, [hasMultipleActivities, normalizedActivities, activeActivityId]);
+
+  const currentActivity = normalizedActivities[currentActivityIndex];
+  const prevActivity =
+    currentActivityIndex > 0
+      ? normalizedActivities[currentActivityIndex - 1]
+      : null;
+  const nextActivity =
+    currentActivityIndex < normalizedActivities.length - 1
+      ? normalizedActivities[currentActivityIndex + 1]
+      : null;
+
+  const simProgress = useMemo(
+    () =>
+      getSimulationActivityProgress(
+        progressStore,
+        resolvedExperimentId,
+        allActivityIds,
+        allActivityIds.length
+      ),
+    [progressStore, resolvedExperimentId, allActivityIds]
+  );
+
+  const isCurrentActivityDone = simProgress.completedIds.includes(
+    currentActivity.id
+  );
+
+  // Cách 1: Bấm "Ghi số liệu" thành công -> tự động ghi nhận hoàn thành thí nghiệm hiện tại
+  const handleWrappedRecord = () => {
+    if (!onRecord) return;
+    const result = onRecord();
+    if (result !== false && resolvedExperimentId) {
+      markSimulationActivityCompleted(
+        resolvedExperimentId,
+        currentActivity.id,
+        allActivityIds
+      );
+    }
+  };
+
+  // Cách 2: Bấm nút hoàn thành -> đánh dấu xanh & nhảy sang thí nghiệm kế tiếp
+  const handleCompleteCurrentAndAdvance = () => {
+    if (resolvedExperimentId) {
+      markSimulationActivityCompleted(
+        resolvedExperimentId,
+        currentActivity.id,
+        allActivityIds
+      );
+    }
+    if (nextActivity && onActivityChange) {
+      onActivityChange(nextActivity.id);
+    }
+  };
+
+  const handleToggleCurrentDone = () => {
+    if (!resolvedExperimentId) return;
+    toggleSimulationActivityCompleted(
+      resolvedExperimentId,
+      currentActivity.id,
+      allActivityIds
+    );
+  };
+
+  const handleResetProgress = () => {
+    if (!resolvedExperimentId) return;
+    resetSimulationActivityProgress(
+      resolvedExperimentId,
+      allActivityIds.length
+    );
+    if (hasMultipleActivities && onActivityChange) {
+      onActivityChange(normalizedActivities[0].id);
+    }
+  };
+
   return (
-    <section className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-      {/* Thanh tiêu đề & thao tác nhanh */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-border/80 bg-surface p-4 shadow-xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+    <div
+      className={
+        embedded
+          ? "overflow-hidden rounded-2xl border border-border/85 bg-surface shadow-xs"
+          : "mx-auto max-w-7xl overflow-hidden rounded-2xl border border-border/85 bg-surface shadow-xs"
+      }
+    >
+      {/* ===== 1. THANH TIÊU ĐỀ KHUNG PHÒNG THÍ NGHIỆM ẢO ===== */}
+      <div className="flex flex-col gap-3 border-b border-border/70 bg-background px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            {backHref && (
+            {!embedded && backHref && (
               <Link
                 href={backHref}
-                className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-semibold text-text-secondary transition-colors hover:border-primary/40 hover:text-primary"
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-text-secondary transition-colors hover:border-primary/40 hover:text-primary"
               >
                 ← {backLabel}
               </Link>
             )}
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-primary-dark">
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+              Phòng thí nghiệm ảo
+            </span>
             {badge && (
               <span className="rounded-full bg-primary-light px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-primary-dark">
                 {badge}
@@ -55,12 +193,12 @@ export default function SimulationShell({
             )}
           </div>
 
-          <h1 className="mt-2 text-lg font-extrabold tracking-tight text-text-primary sm:text-xl lg:text-2xl">
+          <h2 className="mt-1 text-base font-extrabold tracking-tight text-text-primary sm:text-lg">
             {title}
-          </h1>
+          </h2>
 
           {subtitle && (
-            <p className="mt-1 text-xs leading-relaxed text-text-muted sm:text-sm">
+            <p className="mt-0.5 text-xs leading-relaxed text-text-muted">
               {subtitle}
             </p>
           )}
@@ -84,7 +222,7 @@ export default function SimulationShell({
           {onRecord && (
             <button
               type="button"
-              onClick={onRecord}
+              onClick={handleWrappedRecord}
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-primary/30 bg-secondary-light px-3.5 py-2 text-xs font-semibold text-primary-dark transition-colors hover:bg-primary hover:text-white sm:text-sm"
             >
               ＋ {recordLabel}
@@ -105,57 +243,196 @@ export default function SimulationShell({
         </div>
       </div>
 
-      {/* Bộ chuyển tab hoạt động thành phần (nếu bài có nhiều hoạt động) */}
-      {Array.isArray(activities) && activities.length > 0 && (
-        <ActivityTabs
-          activities={activities}
-          activeId={activeActivityId}
-          onChange={onActivityChange}
-          className="mt-4"
-        />
-      )}
-
-      {/* Bố cục chính 2 cột: Trái (Sân khấu + Chỉ số + Bảng số liệu) | Phải (Điều khiển + Hướng dẫn + An toàn) */}
-      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-8">
-          {/* Vùng sân khấu Canvas / SVG / 3D */}
-          <div
-            className={`relative overflow-hidden rounded-2xl border border-border/80 bg-surface p-4 shadow-xs sm:p-5 ${stageClassName}`}
-          >
-            {children}
+      {/* ===== 2. THANH TIẾN TRÌNH TRÊN CÙNG & STEPPER TUẦN TỰ ===== */}
+      <div className="border-b border-border/70 bg-surface px-4 py-3.5 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wide text-text-primary">
+              Tiến trình mô phỏng:
+            </span>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
+                simProgress.isAllCompleted
+                  ? "bg-emerald-600 text-white"
+                  : simProgress.completedCount > 0
+                    ? "bg-primary-light text-primary-dark"
+                    : "bg-slate-100 text-slate-600"
+              }`}
+            >
+              {simProgress.completedCount}/{simProgress.totalCount} thí nghiệm •{" "}
+              {simProgress.percent}%
+            </span>
           </div>
 
-          {/* Các thẻ chỉ số đo trực tiếp */}
-          {metrics}
-
-          {/* Bảng số liệu hoặc biểu đồ phía dưới sân khấu */}
-          {bottomPanel}
+          {simProgress.completedCount > 0 && resolvedExperimentId && (
+            <button
+              type="button"
+              onClick={handleResetProgress}
+              className="cursor-pointer text-[11px] font-semibold text-text-muted underline decoration-slate-300 underline-offset-2 transition-colors hover:text-rose-600"
+            >
+              Làm lại tiến trình
+            </button>
+          )}
         </div>
 
-        <aside className="space-y-4 lg:col-span-4">
-          {controls && (
-            <div className="rounded-2xl border border-border/80 bg-surface p-4 shadow-xs">
-              <h2 className="text-xs font-bold uppercase tracking-wide text-text-primary sm:text-sm">
-                {controlsTitle}
-              </h2>
-              <div className="mt-3 space-y-3">{controls}</div>
-            </div>
-          )}
+        {/* Thanh progress bar chia vạch theo số lượng mô phỏng N */}
+        <div className="relative mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-200/80">
+          <div
+            className={`h-full rounded-full transition-[width] duration-300 ${
+              simProgress.isAllCompleted ? "bg-emerald-600" : "bg-primary"
+            }`}
+            style={{ width: `${simProgress.percent}%` }}
+          />
+          {simProgress.totalCount > 1 &&
+            Array.from({ length: simProgress.totalCount - 1 }, (_, idx) => {
+              const leftPct = ((idx + 1) / simProgress.totalCount) * 100;
+              return (
+                <span
+                  key={idx}
+                  aria-hidden="true"
+                  style={{ left: `${leftPct}%` }}
+                  className="pointer-events-none absolute top-0 h-full w-0.5 bg-white/80"
+                />
+              );
+            })}
+        </div>
 
-          {Array.isArray(steps) && steps.length > 0 && (
-            <StepGuide
-              steps={steps}
-              currentStep={currentStep}
-              completedSteps={completedSteps}
-              onSelectStep={onSelectStep}
-            />
-          )}
-
-          {safetyNote && (
-            <SafetyBanner variant={safetyVariant} message={safetyNote} />
-          )}
-        </aside>
+        {/* Stepper chọn hoạt động theo thứ tự 1 -> 2 -> ... -> N */}
+        {hasMultipleActivities && (
+          <ActivityTabs
+            activities={normalizedActivities}
+            activeId={currentActivity.id}
+            onChange={onActivityChange}
+            completedIds={simProgress.completedIds}
+            className="mt-3.5"
+          />
+        )}
       </div>
-    </section>
+
+      {/* ===== 3. KHÔNG GIAN MÔ PHỎNG CHÍNH (2 CỘT: SÂN KHẤU | ĐIỀU KHIỂN) ===== */}
+      <div className="space-y-5 p-4 sm:p-5">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-8">
+            {/* Vùng sân khấu Canvas / SVG / 3D */}
+            <div
+              className={`relative overflow-hidden rounded-2xl border border-border/80 bg-background/50 p-4 shadow-2xs sm:p-5 ${stageClassName}`}
+            >
+              {children}
+            </div>
+
+            {/* Các thẻ chỉ số đo trực tiếp */}
+            {metrics}
+
+            {/* Bảng số liệu hoặc biểu đồ phía dưới sân khấu */}
+            {bottomPanel}
+          </div>
+
+          <aside className="space-y-4 lg:col-span-4">
+            {controls && (
+              <div className="rounded-2xl border border-border/80 bg-background/60 p-4 shadow-2xs">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-text-primary sm:text-sm">
+                  {controlsTitle}
+                </h3>
+                <div className="mt-3 space-y-3">{controls}</div>
+              </div>
+            )}
+
+            {Array.isArray(steps) && steps.length > 0 && (
+              <StepGuide
+                steps={steps}
+                currentStep={currentStep}
+                completedSteps={completedSteps}
+                onSelectStep={onSelectStep}
+              />
+            )}
+
+            {safetyNote && (
+              <SafetyBanner variant={safetyVariant} message={safetyNote} />
+            )}
+          </aside>
+        </div>
+
+        {/* Thanh hoàn thành thí nghiệm hiện tại & nhảy sang thí nghiệm sau (nằm dưới cùng) */}
+        {resolvedExperimentId && (
+          <div
+            className={`flex flex-col gap-3 rounded-2xl border px-4 py-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+              isCurrentActivityDone
+                ? "border-emerald-200 bg-emerald-50/75"
+                : "border-slate-200 bg-slate-50/80"
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold transition-colors ${
+                    isCurrentActivityDone
+                      ? "bg-emerald-600 text-white"
+                      : "bg-slate-300 text-slate-700"
+                  }`}
+                >
+                  {isCurrentActivityDone ? "✓" : currentActivityIndex + 1}
+                </span>
+                <span className="text-xs font-extrabold text-text-primary sm:text-sm">
+                  {hasMultipleActivities
+                    ? `Thí nghiệm ${currentActivityIndex + 1}/${simProgress.totalCount}: ${shortActivityName(currentActivity, currentActivityIndex)}`
+                    : "Trạng thái thực hành mô phỏng"}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-text-secondary sm:text-xs">
+                {isCurrentActivityDone
+                  ? "Đã hoàn thành thí nghiệm này."
+                  : onRecord
+                    ? `Thực hành và bấm "＋ ${recordLabel}" hoặc nhấn nút hoàn thành bên cạnh để chuyển tiếp.`
+                    : "Thực hành trên mô phỏng rồi nhấn hoàn thành để chuyển sang phần tiếp theo."}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+              {prevActivity && onActivityChange && (
+                <button
+                  type="button"
+                  onClick={() => onActivityChange(prevActivity.id)}
+                  className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+                >
+                  ← Thí nghiệm trước
+                </button>
+              )}
+
+              {!isCurrentActivityDone ? (
+                <button
+                  type="button"
+                  onClick={handleCompleteCurrentAndAdvance}
+                  className="cursor-pointer rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-2xs transition-all hover:border-emerald-600 hover:bg-emerald-600 hover:text-white active:scale-[0.99]"
+                >
+                  {nextActivity
+                    ? `✓ Hoàn thành & Sang thí nghiệm ${currentActivityIndex + 2} →`
+                    : "✓ Hoàn thành thí nghiệm"}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleToggleCurrentDone}
+                    className="cursor-pointer rounded-xl border border-emerald-600 bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-emerald-700"
+                  >
+                    ✓ Đã hoàn thành
+                  </button>
+
+                  {nextActivity && onActivityChange && (
+                    <button
+                      type="button"
+                      onClick={() => onActivityChange(nextActivity.id)}
+                      className="cursor-pointer rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 transition-colors hover:border-primary hover:bg-primary hover:text-white"
+                    >
+                      Sang thí nghiệm {currentActivityIndex + 2} →
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

@@ -3,7 +3,7 @@
 import { createElement } from "react";
 import Link from "next/link";
 import { SIMULATION_REGISTRY } from "./registry";
-import { SafetyBanner } from "./common";
+import { SafetyBanner, SimulationProvider } from "./common";
 
 export default function SimulationHost({ grade, subject, experiment }) {
   const SimulationComponent = SIMULATION_REGISTRY[experiment.id] || null;
@@ -12,12 +12,14 @@ export default function SimulationHost({ grade, subject, experiment }) {
   if (SimulationComponent) {
     return (
       <main className="min-h-[70vh] bg-background">
-        {createElement(SimulationComponent, {
-          grade,
-          subject,
-          experiment,
-          backHref,
-        })}
+        <SimulationProvider value={{ grade, subject, experiment }}>
+          {createElement(SimulationComponent, {
+            grade,
+            subject,
+            experiment,
+            backHref,
+          })}
+        </SimulationProvider>
       </main>
     );
   }
