@@ -415,6 +415,20 @@ export const GRADE_6_EXPERIMENTS = [
     difficulty: "Cơ bản",
     stepsCount: 4,
     duration: "10 phút",
+    activities: [
+      {
+        id: "truc-doi-xung",
+        title: "Hoạt động 1: Kiểm tra trục đối xứng bằng phép gấp đôi hình",
+        description:
+          "Chọn đường thẳng d đi qua hình phẳng và gấp đôi hình (100%) để kiểm tra hai nửa có chồng khít lên nhau hay không.",
+      },
+      {
+        id: "tam-doi-xung",
+        title: "Hoạt động 2: Kiểm tra tâm đối xứng bằng phép quay 180° quanh tâm O",
+        description:
+          "Quay hình phẳng một góc đúng 180° quanh điểm tâm O để kiểm tra ảnh sau khi quay có chồng khít với hình gốc hay không.",
+      },
+    ],
     objectives: [
       "Xác định đúng số trục đối xứng của các hình phẳng quen thuộc: hình chữ nhật không phải hình vuông (2 trục), tam giác đều (3 trục), hình vuông (4 trục) và hình tròn (vô số trục đối xứng đi qua tâm).",
       "Kiểm tra tâm đối xứng bằng phép quay 180° quanh điểm tâm sao cho hình thu được chồng khít với chính hình ban đầu.",
@@ -438,6 +452,20 @@ export const GRADE_6_EXPERIMENTS = [
     difficulty: "Trung bình",
     stepsCount: 4,
     duration: "12 phút",
+    activities: [
+      {
+        id: "tung-dong-xu",
+        title: "Hoạt động 1: Tung đồng xu cân đối, đồng chất",
+        description:
+          "Thực hiện lặp lại phép thử tung đồng xu với tập kết quả có thể {S, N}, kiểm đếm số lần xuất hiện k và tính xác suất thực nghiệm k/N.",
+      },
+      {
+        id: "gieo-xuc-xac",
+        title: "Hoạt động 2: Gieo xúc xắc 6 mặt cân đối, đồng chất",
+        description:
+          "Thực hiện lặp lại phép thử gieo xúc xắc với tập kết quả có thể {1, 2, 3, 4, 5, 6} và theo dõi sự ổn định của tỉ số k/N khi N tăng lớn.",
+      },
+    ],
     objectives: [
       "Liệt kê được đầy đủ tập hợp các kết quả có thể xảy ra của phép thử tung đồng xu (S, N) hoặc gieo xúc xắc 6 mặt (1, 2, 3, 4, 5, 6) và nhận biết sự kiện có xảy ra hay không.",
       "Tính đúng xác suất thực nghiệm của sự kiện A sau N lần thử theo tỉ số k/N (trong đó k là số lần sự kiện A xảy ra trong N lần thực hiện phép thử), biểu diễn dưới dạng phân số, số thập phân hoặc tỉ số phần trăm.",
