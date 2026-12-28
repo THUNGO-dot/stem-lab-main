@@ -231,7 +231,7 @@ export default function LoginForm() {
         </div>
       </form>
 
-      {/* Hộp điền nhanh 3 tài khoản mẫu (Admin, Giáo viên, Học sinh) */}
+      {/* Hộp điền nhanh 2 tài khoản mẫu (Admin, Học sinh) */}
       <div className="mt-4 rounded-xl border border-dashed border-primary/35 bg-secondary-light/60 px-3.5 py-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <p className="font-bold text-primary-dark">
@@ -240,7 +240,7 @@ export default function LoginForm() {
           </p>
           <span className="text-[11px] text-text-muted">Bấm để điền nhanh</span>
         </div>
-        <div className="mt-2 grid grid-cols-3 gap-2">
+        <div className="mt-2 grid grid-cols-2 gap-2">
           {MOCK_ACCOUNTS.map((acc) => (
             <button
               key={acc.id}

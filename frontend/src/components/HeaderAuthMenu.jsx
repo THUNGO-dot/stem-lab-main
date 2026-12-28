@@ -142,11 +142,9 @@ export default function HeaderAuthMenu() {
               </p>
               {user.role && (
                 <span className="shrink-0 rounded-full bg-primary-light px-2 py-0.5 text-[10px] font-bold uppercase text-primary-dark">
-                  {user.role === "admin"
+                  {String(user.role).toLowerCase() === "admin"
                     ? "Admin"
-                    : user.role === "teacher"
-                      ? "Giáo viên"
-                      : "Học sinh"}
+                    : "Học sinh"}
                 </span>
               )}
             </div>
@@ -169,16 +167,8 @@ export default function HeaderAuthMenu() {
               onClick={() => setMenuOpen(false)}
               className="mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-text-primary transition-colors hover:bg-secondary-light hover:text-primary-dark"
             >
-              <span aria-hidden="true">
-                {String(user.role || "").toLowerCase() === "teacher"
-                  ? "👩‍🏫"
-                  : "👤"}
-              </span>
-              <span>
-                {String(user.role || "").toLowerCase() === "teacher"
-                  ? "Hồ sơ giáo viên"
-                  : "Hồ sơ cá nhân"}
-              </span>
+              <span aria-hidden="true">👤</span>
+              <span>Hồ sơ cá nhân</span>
             </Link>
             {String(user.role || "").toLowerCase() === "admin" && (
               <Link

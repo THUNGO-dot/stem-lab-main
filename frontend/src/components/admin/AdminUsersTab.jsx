@@ -5,7 +5,6 @@ import { toggleAdminUserStatus, updateAdminUserRole } from "@/lib/adminStore";
 
 const ROLE_STYLES = {
   admin: "bg-rose-50 text-rose-700 border-rose-200",
-  teacher: "bg-sky-50 text-sky-700 border-sky-200",
   student: "bg-emerald-50 text-emerald-700 border-emerald-200",
 };
 
@@ -45,7 +44,6 @@ export default function AdminUsersTab({ users, totalLessons }) {
           >
             <option value="all">Tất cả vai trò</option>
             <option value="student">Học sinh</option>
-            <option value="teacher">Giáo viên</option>
             <option value="admin">Quản trị viên</option>
           </select>
         </div>
@@ -93,7 +91,7 @@ export default function AdminUsersTab({ users, totalLessons }) {
                     <td className="px-3 py-3">
                       <select
                         aria-label={`Vai trò của ${user.name}`}
-                        value={user.role}
+                        value={user.role === "admin" ? "admin" : "student"}
                         onChange={(e) =>
                           updateAdminUserRole(user.id, e.target.value)
                         }
@@ -102,7 +100,6 @@ export default function AdminUsersTab({ users, totalLessons }) {
                         }`}
                       >
                         <option value="student">Học sinh</option>
-                        <option value="teacher">Giáo viên</option>
                         <option value="admin">Admin</option>
                       </select>
                     </td>

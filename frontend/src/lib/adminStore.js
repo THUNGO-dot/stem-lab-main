@@ -90,28 +90,6 @@ const INITIAL_USERS = [
     joinedAt: "2026-09-01",
   },
   {
-    id: "usr-02",
-    name: "Trần Minh Anh",
-    email: "minhanh.gv@stemlab.edu.vn",
-    role: "teacher",
-    grade: "Lớp 8–9",
-    status: "active",
-    completedLessons: 28,
-    avgQuizScore: 96,
-    joinedAt: "2026-09-05",
-  },
-  {
-    id: "usr-03",
-    name: "Lê Hoàng Nam",
-    email: "hoangnam.gv@stemlab.edu.vn",
-    role: "teacher",
-    grade: "Lớp 6–7",
-    status: "active",
-    completedLessons: 22,
-    avgQuizScore: 94,
-    joinedAt: "2026-09-10",
-  },
-  {
     id: "usr-04",
     name: "Phạm Gia Bảo",
     email: "giabao.hs8@stemlab.edu.vn",
@@ -192,7 +170,13 @@ function readStore() {
     if (!raw) return DEFAULT_SEED;
     if (raw === cachedRaw) return cachedStore;
     cachedRaw = raw;
-    cachedStore = JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.users)) {
+      parsed.users = parsed.users.filter(
+        (u) => String(u?.role || "").toLowerCase() !== "teacher"
+      );
+    }
+    cachedStore = parsed;
     return cachedStore;
   } catch {
     return DEFAULT_SEED;

@@ -44,27 +44,6 @@ export const MOCK_ACCOUNTS = [
     isMock: true,
   },
   {
-    id: "mock-teacher-01",
-    label: "Giáo viên",
-    fullname: "Trần Minh Anh",
-    username: "giaovien",
-    email: "giaovien@stemlab.edu.vn",
-    password: "29112006",
-    role: "teacher",
-    grade: "8",
-    teachingGrades: ["8", "9"],
-    teachingSubject: "Khoa học tự nhiên",
-    academicTitle: "Tổ trưởng chuyên môn",
-    yearsOfExperience: "6 năm",
-    birthday: "1995-05-18",
-    gender: "Nữ",
-    school: "THCS Nguyễn Du",
-    phone: "0912345678",
-    bio: "Giáo viên Khoa học tự nhiên & STEM cấp THCS, phụ trách phòng thí nghiệm ảo khối 8–9.",
-    avatarColor: "bg-sky-600",
-    isMock: true,
-  },
-  {
     id: "mock-student-01",
     label: "Học sinh",
     fullname: "Phạm Gia Bảo",
@@ -120,7 +99,13 @@ function readMockSession() {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(MOCK_AUTH_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (String(parsed?.role || "").toLowerCase() === "teacher") {
+      window.localStorage.removeItem(MOCK_AUTH_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
