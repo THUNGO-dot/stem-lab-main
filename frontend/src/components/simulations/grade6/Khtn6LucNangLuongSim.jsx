@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -18,14 +18,155 @@ import {
   ParamSlider,
   SafetyBanner,
   SimulationShell,
+  ThreeStage,
+  createLabelSprite,
+  updateLabelSprite,
   useClientMounted,
 } from "@/components/simulations/common";
 
 const SURFACES = [
-  { id: "glass", name: "Mặt kính nhẵn", muStatic: 0.2, muKinetic: 0.14, color: "#bae6fd" },
-  { id: "wood", name: "Mặt gỗ phẳng", muStatic: 0.4, muKinetic: 0.3, color: "#fed7aa" },
-  { id: "sandpaper", name: "Mặt giấy nhám", muStatic: 0.72, muKinetic: 0.58, color: "#cbd5e1" },
+  {
+    id: "glass",
+    name: "Mặt kính nhẵn",
+    muStatic: 0.2,
+    muKinetic: 0.14,
+    color: "#bae6fd",
+    roughness: 0.12,
+  },
+  {
+    id: "wood",
+    name: "Mặt gỗ khô",
+    muStatic: 0.42,
+    muKinetic: 0.3,
+    color: "#deb887",
+    roughness: 0.65,
+  },
+  {
+    id: "sandpaper",
+    name: "Giấy nhám thô",
+    muStatic: 0.72,
+    muKinetic: 0.56,
+    color: "#475569",
+    roughness: 0.95,
+  },
 ];
+
+function createSurfaceTexture(THREE, surfaceId) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+
+  if (surfaceId === "glass") {
+    const grad = ctx.createLinearGradient(0, 0, 256, 128);
+    grad.addColorStop(0, "#e0f2fe");
+    grad.addColorStop(0.5, "#bae6fd");
+    grad.addColorStop(1, "#7dd3fc");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = "rgba(255,255,255,0.65)";
+    ctx.lineWidth = 4;
+    for (let i = -60; i < 280; i += 48) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + 50, 128);
+      ctx.stroke();
+    }
+  } else if (surfaceId === "wood") {
+    ctx.fillStyle = "#d6a36c";
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = "rgba(120, 53, 15, 0.25)";
+    ctx.lineWidth = 2;
+    for (let y = 6; y < 128; y += 10) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(85, y + 4, 170, y - 4, 256, y + 2);
+      ctx.stroke();
+    }
+  } else {
+    ctx.fillStyle = "#475569";
+    ctx.fillRect(0, 0, 256, 128);
+    for (let i = 0; i < 1600; i += 1) {
+      const x = (i * 73) % 256;
+      const y = (i * 41) % 128;
+      ctx.fillStyle = i % 2 === 0 ? "#1e293b" : "#94a3b8";
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 1);
+  return tex;
+}
+
+function createRulerTexture(THREE) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 160;
+  canvas.height = 640;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#fef9c3";
+  ctx.fillRect(0, 0, 160, 640);
+  ctx.strokeStyle = "#ca8a04";
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, 154, 634);
+
+  // 0..32 cm từ trên xuống
+  for (let cm = 0; cm <= 32; cm += 1) {
+    const y = 24 + (cm / 32) * 592;
+    const isMajor = cm % 5 === 0;
+    ctx.strokeStyle = "#713f12";
+    ctx.lineWidth = isMajor ? 4 : 2;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(isMajor ? 52 : 28, y);
+    ctx.stroke();
+
+    if (isMajor) {
+      ctx.fillStyle = "#713f12";
+      ctx.font = "bold 26px system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${cm}`, 62, y);
+    }
+  }
+
+  ctx.fillStyle = "#854d0e";
+  ctx.font = "bold 22px system-ui, sans-serif";
+  ctx.fillText("cm", 110, 32);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function buildHelixGeometry(THREE, lengthWorld, radius = 0.16, turns = 9.5) {
+  class HelixCurve extends THREE.Curve {
+    getPoint(t) {
+      if (t < 0.05) {
+        const u = t / 0.05;
+        return new THREE.Vector3(0, -u * 0.06, 0);
+      }
+      if (t > 0.95) {
+        const u = (t - 0.95) / 0.05;
+        return new THREE.Vector3(
+          0,
+          -0.06 - (lengthWorld - 0.12) - u * 0.06,
+          0
+        );
+      }
+      const ct = (t - 0.05) / 0.9;
+      const angle = ct * turns * Math.PI * 2;
+      const taper = Math.min(1, ct * 14, (1 - ct) * 14);
+      const r = radius * taper;
+      const y = -0.06 - ct * Math.max(0.15, lengthWorld - 0.12);
+      return new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r);
+    }
+  }
+  return new THREE.TubeGeometry(new HelixCurve(), 180, 0.022, 10, false);
+}
 
 export default function Khtn6LucNangLuongSim({ experiment }) {
   const mounted = useClientMounted();
@@ -41,7 +182,7 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
   const [blockMassG, setBlockMassG] = useState(400);
   const [pullForceN, setPullForceN] = useState(1.0);
 
-  // Tab 3: Chuyển hóa năng lượng với Matter.js engine
+  // Tab 3: Chuyển hóa năng lượng 3D
   const [releaseHeightCm, setReleaseHeightCm] = useState(60);
   const [energySurfaceId, setEnergySurfaceId] = useState("wood");
   const [simRunning, setSimRunning] = useState(false);
@@ -52,7 +193,6 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
     total: 1.2,
     posRatio: 0,
   });
-  const matterCanvasRef = useRef(null);
 
   const l0Cm = permanentlyDamaged ? 13.5 : 10.0;
   const weightN = Number(((hangingMassG / 1000) * 10).toFixed(2));
@@ -61,27 +201,45 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
     : Number((hangingMassG * 0.04).toFixed(1));
   const currentLCm = Number((l0Cm + deltaLCm).toFixed(1));
 
-  const handleMassChange = (nextMass) => {
-    setHangingMassG(nextMass);
-    if (nextMass > 250) {
-      setPermanentlyDamaged(true);
-    }
-  };
-
-  // Tính toán ma sát Tab 2
   const surface = SURFACES.find((s) => s.id === surfaceId) || SURFACES[1];
-  const normalForceN = (blockMassG / 1000) * 10; // g ≈ 10 N/kg
+  const normalForceN = (blockMassG / 1000) * 10;
   const maxStaticFrictionN = Number((surface.muStatic * normalForceN).toFixed(2));
   const kineticFrictionN = Number((surface.muKinetic * normalForceN).toFixed(2));
   const isSliding = pullForceN > maxStaticFrictionN;
-  const actualFrictionN = isSliding ? kineticFrictionN : Number(pullForceN.toFixed(2));
+  const actualFrictionN = isSliding
+    ? kineticFrictionN
+    : Number(pullForceN.toFixed(2));
 
-  // Tab 3: Chạy engine Matter.js cho vật trượt từ máng nghiêng xuống mặt ngang có ma sát
   const energySurface =
     SURFACES.find((s) => s.id === energySurfaceId) || SURFACES[1];
 
+  // Đồng bộ state mới nhất vào ref trước khi ThreeStage.useEffect chạy
+  const liveSnapshot = {
+    activityId,
+    hangingMassG,
+    permanentlyDamaged,
+    l0Cm,
+    currentLCm,
+    weightN,
+    surface,
+    blockMassG,
+    pullForceN,
+    isSliding,
+    actualFrictionN,
+    releaseHeightCm,
+    energySurface,
+    simRunning,
+  };
+  const liveRef = useRef(liveSnapshot);
+  const rampRunIdRef = useRef(0);
+
+  useLayoutEffect(() => {
+    liveRef.current = liveSnapshot;
+  });
+
   const resetEnergyForHeight = (heightCm) => {
     const totalJ = Number((0.2 * 10 * (heightCm / 100)).toFixed(2));
+    rampRunIdRef.current += 1;
     setEnergySnapshot({
       wt: totalJ,
       wd: 0,
@@ -91,155 +249,12 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
     });
   };
 
-  useEffect(() => {
-    if (activityId !== "chuyen-hoa-nang-luong") return undefined;
-
-    const mKg = 0.2;
-    const g = 10;
-    const hMaxM = releaseHeightCm / 100;
-    const totalJ = Number((mKg * g * hMaxM).toFixed(2));
-
-    let cancelled = false;
-    let cleanupFn = null;
-
-    import("matter-js").then((MatterModule) => {
-      if (cancelled || !matterCanvasRef.current) return;
-      const Matter = MatterModule.default || MatterModule;
-
-      const engine = Matter.Engine.create({
-        gravity: { x: 0, y: 0.9 },
-      });
-
-      const rampRampEnd = 210;
-      const floorY = 186;
-      const startY = floorY - releaseHeightCm * 1.4;
-      const dx = rampRampEnd - 40;
-      const dy = floorY - startY;
-      const rampLen = Math.hypot(dx, dy);
-      const rampAngle = Math.atan2(dy, dx);
-      const rampThick = 16;
-      const midX = (40 + rampRampEnd) / 2;
-      const midY = (startY + floorY) / 2;
-
-      const ramp = Matter.Bodies.rectangle(
-        midX - Math.sin(rampAngle) * (rampThick / 2),
-        midY + Math.cos(rampAngle) * (rampThick / 2),
-        rampLen,
-        rampThick,
-        { isStatic: true, angle: rampAngle, friction: 0.02 }
-      );
-
-      const floor = Matter.Bodies.rectangle(270, floorY + 12, 500, 24, {
-        isStatic: true,
-        friction: energySurface.muKinetic,
-      });
-
-      const block = Matter.Bodies.rectangle(62, startY - 16, 26, 20, {
-        friction: energySurface.muKinetic * 0.75,
-        restitution: 0.0,
-      });
-
-      Matter.Composite.add(engine.world, [ramp, floor, block]);
-
-      let rafId;
-      const ctx = matterCanvasRef.current.getContext("2d");
-
-      const loop = () => {
-        if (simRunning) {
-          Matter.Engine.update(engine, 1000 / 60);
-        }
-
-        const bx = simRunning ? block.position.x : 62;
-        const by = simRunning ? block.position.y : startY - 16;
-
-        // Quy đổi năng lượng bảo toàn chuẩn xác (W_t + W_d + Q = W_tổng)
-        const currentRatioH = Math.max(
-          0,
-          Math.min(1, (floorY - 10 - by) / Math.max(1, floorY - 10 - (startY - 16)))
-        );
-        const wt = simRunning ? Number((totalJ * currentRatioH).toFixed(2)) : totalJ;
-        const rawSpeed = simRunning ? Matter.Vector.magnitude(block.velocity) : 0;
-        const maxRefSpeed = Math.sqrt(Math.max(0.1, releaseHeightCm)) * 0.85;
-        const remaining = Math.max(0, totalJ - wt);
-        const wd = simRunning
-          ? Number(
-              Math.min(
-                remaining,
-                totalJ * Math.min(1, Math.pow(rawSpeed / maxRefSpeed, 2))
-              ).toFixed(2)
-            )
-          : 0;
-        const q = Number(Math.max(0, totalJ - wt - wd).toFixed(2));
-
-        if (simRunning) {
-          setEnergySnapshot({
-            wt,
-            wd,
-            q,
-            total: totalJ,
-            posRatio: Math.min(1, (bx - 62) / 400),
-          });
-          if (bx > 220 && rawSpeed < 0.08) {
-            setSimRunning(false);
-          }
-        }
-
-        // Vẽ Canvas
-        ctx.clearRect(0, 0, 520, 215);
-        ctx.fillStyle = "#f8fafc";
-        ctx.fillRect(0, 0, 520, 215);
-
-        // Mặt phẳng ngang theo chất liệu
-        ctx.fillStyle = energySurface.color;
-        ctx.fillRect(40, floorY, 455, 14);
-        ctx.strokeStyle = "#64748b";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(40, floorY, 455, 14);
-
-        // Máng nghiêng
-        ctx.fillStyle = "#dbeafe";
-        ctx.strokeStyle = "#0284c7";
-        ctx.beginPath();
-        ctx.moveTo(40, startY);
-        ctx.lineTo(rampRampEnd, floorY);
-        ctx.lineTo(40, floorY);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        // Khối vật trượt
-        ctx.save();
-        ctx.translate(bx, by);
-        ctx.rotate(simRunning ? block.angle : Math.atan2(floorY - startY, rampRampEnd - 40));
-        ctx.fillStyle = q > 0.35 ? "#ef4444" : "#f97316";
-        ctx.fillRect(-13, -10, 26, 20);
-        ctx.strokeStyle = "#9a3412";
-        ctx.strokeRect(-13, -10, 26, 20);
-        ctx.restore();
-
-        ctx.fillStyle = "#334155";
-        ctx.font = "bold 11px sans-serif";
-        ctx.fillText(
-          `Bề mặt ngang: ${energySurface.name} (cơ năng chuyển dần thành nhiệt năng Q)`,
-          48,
-          22
-        );
-
-        rafId = requestAnimationFrame(loop);
-      };
-
-      rafId = requestAnimationFrame(loop);
-      cleanupFn = () => {
-        cancelAnimationFrame(rafId);
-        Matter.Engine.clear(engine);
-      };
-    });
-
-    return () => {
-      cancelled = true;
-      cleanupFn?.();
-    };
-  }, [activityId, releaseHeightCm, energySurface, simRunning]);
+  const handleMassChange = (nextMass) => {
+    setHangingMassG(nextMass);
+    if (nextMass > 250) {
+      setPermanentlyDamaged(true);
+    }
+  };
 
   const handleReset = () => {
     setHangingMassG(100);
@@ -255,12 +270,12 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
       setRecords((prev) => [
         {
           id: Date.now(),
-          activity: "Lực đàn hồi",
+          activity: "Lực đàn hồi (3D)",
           input: `m = ${hangingMassG} g (P = ${weightN} N)`,
           output: `Δl = ${deltaLCm} cm (l = ${currentLCm} cm)`,
           conclusion: permanentlyDamaged
             ? "Quá giới hạn đàn hồi (hỏng lò xo)"
-            : "Tỉ lệ thuận với P",
+            : "Độ dãn tỉ lệ thuận với P",
         },
         ...prev,
       ]);
@@ -268,10 +283,12 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
       setRecords((prev) => [
         {
           id: Date.now(),
-          activity: `Ma sát (${surface.name})`,
+          activity: `Ma sát 3D (${surface.name})`,
           input: `m = ${blockMassG} g, F_kéo = ${pullForceN.toFixed(2)} N`,
           output: `F_ms = ${actualFrictionN.toFixed(2)} N`,
-          conclusion: isSliding ? "Đang trượt (Ma sát trượt)" : "Đứng yên (Ma sát nghỉ)",
+          conclusion: isSliding
+            ? "Đang trượt (Ma sát trượt)"
+            : "Đứng yên (Ma sát nghỉ)",
         },
         ...prev,
       ]);
@@ -279,7 +296,7 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
       setRecords((prev) => [
         {
           id: Date.now(),
-          activity: `Năng lượng (${energySurface.name})`,
+          activity: `Năng lượng 3D (${energySurface.name})`,
           input: `h₀ = ${releaseHeightCm} cm`,
           output: `W_t=${energySnapshot.wt} J, W_đ=${energySnapshot.wd} J, Q=${energySnapshot.q} J`,
           conclusion: `Tổng bảo toàn = ${energySnapshot.total} J`,
@@ -289,6 +306,616 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
     }
   };
 
+  // Dựng bối cảnh 3D theo từng tab thí nghiệm
+  const setupThreeScene = useCallback(({ THREE, scene, sceneKey }) => {
+    const mode = sceneKey || liveRef.current.activityId || "luc-dan-hoi";
+
+    // ===== SCENE 1: LÒ XO 3D & QUẢ NẶNG =====
+    if (mode === "luc-dan-hoi") {
+      const metalMat = new THREE.MeshStandardMaterial({
+        color: "#475569",
+        metalness: 0.75,
+        roughness: 0.28,
+      });
+      const chromeMat = new THREE.MeshStandardMaterial({
+        color: "#cbd5e1",
+        metalness: 0.85,
+        roughness: 0.18,
+      });
+
+      // Chân đế giá thí nghiệm
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(1.7, 0.12, 1.1),
+        metalMat
+      );
+      base.position.set(-0.25, 0.06, 0);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      scene.add(base);
+
+      // Trụ đứng inox (cao 3.1m quy đổi tỉ lệ phòng lab)
+      const pillar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.048, 0.048, 3.05, 24),
+        chromeMat
+      );
+      pillar.position.set(-0.85, 1.58, 0);
+      pillar.castShadow = true;
+      scene.add(pillar);
+
+      // Khớp nối + thanh ngang treo lò xo tại độ cao topY = 2.92
+      const topY = 2.92;
+      const clamp = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.18, 0.18),
+        metalMat
+      );
+      clamp.position.set(-0.85, topY, 0);
+      scene.add(clamp);
+
+      const topBar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.036, 1.35, 20),
+        chromeMat
+      );
+      topBar.rotation.z = Math.PI / 2;
+      topBar.position.set(-0.25, topY, 0);
+      topBar.castShadow = true;
+      scene.add(topBar);
+
+      // Thước đo 3D đặt song song bên phải lò xo (1 cm = 0.075 đơn vị 3D, vạch 0 tại topY)
+      const cmScale = 0.075;
+      const rulerH = 32 * cmScale + 0.18;
+      const rulerTex = createRulerTexture(THREE);
+      const rulerMat = [
+        new THREE.MeshStandardMaterial({ color: "#fde047", roughness: 0.6 }),
+        new THREE.MeshStandardMaterial({ color: "#fde047", roughness: 0.6 }),
+        new THREE.MeshStandardMaterial({ color: "#fde047", roughness: 0.6 }),
+        new THREE.MeshStandardMaterial({ color: "#fde047", roughness: 0.6 }),
+        new THREE.MeshStandardMaterial({ map: rulerTex, roughness: 0.45 }),
+        new THREE.MeshStandardMaterial({ color: "#fef08a", roughness: 0.6 }),
+      ];
+      const ruler = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, rulerH, 0.05),
+        rulerMat
+      );
+      ruler.position.set(0.62, topY - rulerH / 2 + 0.09, 0);
+      ruler.castShadow = true;
+      scene.add(ruler);
+
+      // Thanh chỉ thị laser mốc chiều dài tự nhiên l0
+      const l0Line = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.01, 0.01, 0.66, 12),
+        new THREE.MeshBasicMaterial({ color: "#0284c7" })
+      );
+      l0Line.rotation.z = Math.PI / 2;
+      scene.add(l0Line);
+
+      const l0Sprite = createLabelSprite("l₀ = 10.0 cm", {
+        bg: "rgba(3, 105, 161, 0.9)",
+        scale: 0.34,
+      });
+      scene.add(l0Sprite);
+
+      // Thanh chỉ thị laser mốc chiều dài hiện tại l
+      const curLineMat = new THREE.MeshBasicMaterial({ color: "#16a34a" });
+      const curLine = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.012, 0.012, 0.66, 12),
+        curLineMat
+      );
+      curLine.rotation.z = Math.PI / 2;
+      scene.add(curLine);
+
+      // Lò xo xoắn ốc 3D thật
+      const springMat = new THREE.MeshStandardMaterial({
+        color: "#334155",
+        metalness: 0.85,
+        roughness: 0.22,
+      });
+      const springMesh = new THREE.Mesh(
+        buildHelixGeometry(THREE, 10 * cmScale),
+        springMat
+      );
+      springMesh.position.set(0, topY, 0);
+      springMesh.castShadow = true;
+      scene.add(springMesh);
+
+      // Quả nặng kim loại 3D treo dưới móc lò xo
+      const weightGroup = new THREE.Group();
+      const hook = new THREE.Mesh(
+        new THREE.TorusGeometry(0.055, 0.014, 12, 24),
+        chromeMat
+      );
+      hook.position.y = -0.04;
+      weightGroup.add(hook);
+
+      const weightMat = new THREE.MeshStandardMaterial({
+        color: "#ea580c",
+        metalness: 0.55,
+        roughness: 0.32,
+      });
+      const weightCylinder = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.21, 0.23, 0.36, 32),
+        weightMat
+      );
+      weightCylinder.position.y = -0.26;
+      weightCylinder.castShadow = true;
+      weightGroup.add(weightCylinder);
+
+      const massSprite = createLabelSprite("100 g (1.00 N)", {
+        bg: "rgba(194, 65, 12, 0.92)",
+        scale: 0.34,
+      });
+      massSprite.position.set(-0.54, -0.26, 0.15);
+      weightGroup.add(massSprite);
+      scene.add(weightGroup);
+
+      let lastBuiltLen = -1;
+      let springVel = 0;
+      let animatedLCm = liveRef.current.currentLCm;
+
+      return {
+        update(dt) {
+          const {
+            hangingMassG: mG,
+            permanentlyDamaged: damaged,
+            l0Cm: naturalCm,
+            currentLCm: targetLCm,
+            weightN: pN,
+          } = liveRef.current;
+
+          // Hiệu ứng dao động tắt dần tự nhiên khi thay đổi quả nặng
+          const stiffness = 95;
+          const damping = 11;
+          const force = (targetLCm - animatedLCm) * stiffness;
+          springVel = (springVel + force * dt) * Math.exp(-damping * dt);
+          animatedLCm += springVel * dt;
+          if (
+            Math.abs(targetLCm - animatedLCm) < 0.02 &&
+            Math.abs(springVel) < 0.02
+          ) {
+            animatedLCm = targetLCm;
+          }
+
+          const worldLen = Math.max(0.25, animatedLCm * cmScale);
+          if (Math.abs(worldLen - lastBuiltLen) > 0.0025) {
+            springMesh.geometry.dispose();
+            springMesh.geometry = buildHelixGeometry(THREE, worldLen);
+            lastBuiltLen = worldLen;
+          }
+
+          springMat.color.set(damaged ? "#e11d48" : "#334155");
+          curLineMat.color.set(damaged ? "#e11d48" : "#16a34a");
+
+          const l0Y = topY - naturalCm * cmScale;
+          l0Line.position.set(0.28, l0Y, 0);
+          l0Sprite.position.set(-0.52, l0Y, 0.1);
+          updateLabelSprite(l0Sprite, `l₀ = ${naturalCm.toFixed(1)} cm`, {
+            bg: damaged
+              ? "rgba(190, 18, 60, 0.92)"
+              : "rgba(3, 105, 161, 0.9)",
+          });
+
+          const endY = topY - worldLen;
+          curLine.position.set(0.28, endY, 0);
+
+          weightGroup.visible = mG > 0;
+          weightGroup.position.set(0, endY, 0);
+          const s = 0.8 + (mG / 350) * 0.45;
+          weightCylinder.scale.set(s, s, s);
+          weightCylinder.position.y = -0.08 - 0.18 * s;
+          massSprite.position.y = weightCylinder.position.y;
+          updateLabelSprite(massSprite, `${mG} g (${pN.toFixed(2)} N)`);
+        },
+      };
+    }
+
+    // ===== SCENE 2: LỰC MA SÁT NGHỈ & MA SÁT TRƯỢT 3D =====
+    if (mode === "luc-ma-sat") {
+      let currentSurfId = liveRef.current.surface.id;
+      const trackGeo = new THREE.BoxGeometry(5.6, 0.18, 1.5);
+      const trackMat = new THREE.MeshStandardMaterial({
+        map: createSurfaceTexture(THREE, currentSurfId),
+        roughness: liveRef.current.surface.roughness,
+        metalness: currentSurfId === "glass" ? 0.15 : 0.02,
+      });
+      const track = new THREE.Mesh(trackGeo, trackMat);
+      track.position.set(0, 0.09, 0);
+      track.receiveShadow = true;
+      track.castShadow = true;
+      scene.add(track);
+
+      // Nhóm khối gỗ + quả gia trọng + lực kế lò xo 3D
+      const rigGroup = new THREE.Group();
+      const woodTex = createSurfaceTexture(THREE, "wood");
+      const blockMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(1.05, 0.52, 0.68),
+        new THREE.MeshStandardMaterial({
+          map: woodTex,
+          color: "#eab308",
+          roughness: 0.58,
+        })
+      );
+      blockMesh.position.y = 0.18 + 0.26;
+      blockMesh.castShadow = true;
+      rigGroup.add(blockMesh);
+
+      // Các đĩa quả nặng đặt trên lưng khối gỗ (theo 200g / 300g / 400g / 500g / 600g)
+      const weightsHolder = new THREE.Group();
+      const brassMat = new THREE.MeshStandardMaterial({
+        color: "#d97706",
+        metalness: 0.72,
+        roughness: 0.25,
+      });
+      for (let i = 0; i < 4; i += 1) {
+        const disc = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.24, 0.24, 0.08, 24),
+          brassMat
+        );
+        disc.position.set(0, 0.74 + i * 0.085, 0);
+        disc.castShadow = true;
+        weightsHolder.add(disc);
+      }
+      rigGroup.add(weightsHolder);
+
+      // Móc đồng + dây kéo + thân lực kế hình trụ 3D
+      const hook = new THREE.Mesh(
+        new THREE.TorusGeometry(0.055, 0.015, 10, 20),
+        brassMat
+      );
+      hook.position.set(0.56, 0.44, 0);
+      rigGroup.add(hook);
+
+      const cord = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.012, 0.012, 0.35, 10),
+        new THREE.MeshStandardMaterial({ color: "#334155" })
+      );
+      cord.rotation.z = Math.PI / 2;
+      cord.position.set(0.75, 0.44, 0);
+      rigGroup.add(cord);
+
+      const dynamoBody = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.085, 0.085, 0.82, 20),
+        new THREE.MeshStandardMaterial({
+          color: "#0284c7",
+          metalness: 0.35,
+          roughness: 0.3,
+        })
+      );
+      dynamoBody.rotation.z = Math.PI / 2;
+      dynamoBody.position.set(1.34, 0.44, 0);
+      dynamoBody.castShadow = true;
+      rigGroup.add(dynamoBody);
+
+      // Mũi tên 3D lực kéo (xanh lá) & lực ma sát (đỏ hồng)
+      const pullArrow = new THREE.ArrowHelper(
+        new THREE.Vector3(1, 0, 0),
+        new THREE.Vector3(0.55, 0.62, 0.38),
+        1,
+        0x16a34a,
+        0.22,
+        0.13
+      );
+      rigGroup.add(pullArrow);
+
+      const pullSprite = createLabelSprite("F_kéo = 1.00 N →", {
+        bg: "rgba(21, 128, 61, 0.92)",
+        scale: 0.34,
+      });
+      rigGroup.add(pullSprite);
+
+      const fricArrow = new THREE.ArrowHelper(
+        new THREE.Vector3(-1, 0, 0),
+        new THREE.Vector3(-0.52, 0.23, 0.38),
+        1,
+        0xe11d48,
+        0.22,
+        0.13
+      );
+      rigGroup.add(fricArrow);
+
+      const fricSprite = createLabelSprite("← F_ms = 1.00 N", {
+        bg: "rgba(190, 18, 60, 0.92)",
+        scale: 0.34,
+      });
+      rigGroup.add(fricSprite);
+
+      scene.add(rigGroup);
+
+      let slideOffset = -0.6;
+
+      return {
+        update(dt, elapsed) {
+          const {
+            surface: surf,
+            blockMassG: mG,
+            pullForceN: fPull,
+            isSliding: sliding,
+            actualFrictionN: fMs,
+          } = liveRef.current;
+
+          if (surf.id !== currentSurfId) {
+            currentSurfId = surf.id;
+            if (trackMat.map) trackMat.map.dispose();
+            trackMat.map = createSurfaceTexture(THREE, currentSurfId);
+            trackMat.roughness = surf.roughness;
+            trackMat.metalness = currentSurfId === "glass" ? 0.15 : 0.02;
+            trackMat.needsUpdate = true;
+          }
+
+          // Hiển thị số đĩa gia trọng theo khối lượng 200..600 g
+          const extraDiscs = Math.max(0, Math.round((mG - 200) / 100));
+          weightsHolder.children.forEach((disc, idx) => {
+            disc.visible = idx < extraDiscs;
+          });
+
+          // Chuyển động trượt thực tế khi F_kéo > F_msn_max
+          if (sliding) {
+            const speed = Math.min(1.6, 0.45 + (fPull - fMs) * 0.45);
+            slideOffset += speed * dt;
+            if (slideOffset > 1.15) slideOffset = -1.35;
+            const jitter =
+              surf.id === "sandpaper" ? Math.sin(elapsed * 55) * 0.008 : 0;
+            rigGroup.position.set(slideOffset, jitter, 0);
+          } else {
+            slideOffset += (-0.55 - slideOffset) * Math.min(1, dt * 6);
+            rigGroup.position.set(slideOffset, 0, 0);
+          }
+
+          pullArrow.visible = fPull > 0.01;
+          pullSprite.visible = fPull > 0.01;
+          if (fPull > 0.01) {
+            const len = Math.max(0.32, fPull * 0.36);
+            pullArrow.setLength(len, 0.2, 0.12);
+            pullSprite.position.set(0.55 + len * 0.55, 0.92, 0.38);
+            updateLabelSprite(pullSprite, `F_kéo = ${fPull.toFixed(2)} N →`);
+          }
+
+          fricArrow.visible = fMs > 0.01;
+          fricSprite.visible = fMs > 0.01;
+          if (fMs > 0.01) {
+            const len = Math.max(0.32, fMs * 0.36);
+            fricArrow.setLength(len, 0.2, 0.12);
+            fricSprite.position.set(-0.52 - len * 0.55, 0.55, 0.38);
+            updateLabelSprite(
+              fricSprite,
+              sliding
+                ? `← F_mst = ${fMs.toFixed(2)} N`
+                : `← F_msn = ${fMs.toFixed(2)} N`
+            );
+          }
+        },
+      };
+    }
+
+    // ===== SCENE 3: MÁNG NGHIÊNG & CHUYỂN HÓA NĂNG LƯỢNG 3D =====
+    let currentEnergySurfId = liveRef.current.energySurface.id;
+    let builtHeightCm = -1;
+
+    const rampGroup = new THREE.Group();
+    scene.add(rampGroup);
+
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: createSurfaceTexture(THREE, currentEnergySurfId),
+      roughness: liveRef.current.energySurface.roughness,
+    });
+    const floorTrack = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 0.14, 1.15),
+      floorMat
+    );
+    floorTrack.position.set(0.95, 0.07, 0);
+    floorTrack.receiveShadow = true;
+    scene.add(floorTrack);
+
+    // Vật trượt 3D có hiệu ứng nóng đỏ dần khi nhiệt năng ma sát Q tăng
+    const sliderMat = new THREE.MeshStandardMaterial({
+      color: "#f97316",
+      metalness: 0.35,
+      roughness: 0.35,
+      emissive: "#ea580c",
+      emissiveIntensity: 0,
+    });
+    const sliderBlock = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.24, 0.44),
+      sliderMat
+    );
+    sliderBlock.castShadow = true;
+    scene.add(sliderBlock);
+
+    const stateSprite = createLabelSprite("W_t cực đại", {
+      bg: "rgba(3, 105, 161, 0.9)",
+      scale: 0.32,
+    });
+    scene.add(stateSprite);
+
+    const rampStartX = -2.6;
+    const rampJointX = -0.8;
+    const trackTopY = 0.14;
+
+    const rebuildRampMesh = (hCm) => {
+      while (rampGroup.children.length > 0) {
+        const ch = rampGroup.children[0];
+        if (ch.geometry) ch.geometry.dispose();
+        if (ch.material) ch.material.dispose();
+        rampGroup.remove(ch);
+      }
+      const hWorld = (hCm / 100) * 2.15;
+      const shape = new THREE.Shape();
+      shape.moveTo(rampStartX, trackTopY);
+      shape.lineTo(rampJointX, trackTopY);
+      shape.lineTo(rampStartX, trackTopY + hWorld);
+      shape.closePath();
+
+      const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
+        depth: 1.05,
+        bevelEnabled: false,
+      });
+      extrudeGeo.translate(0, 0, -0.525);
+      const wedge = new THREE.Mesh(
+        extrudeGeo,
+        new THREE.MeshStandardMaterial({
+          color: "#bae6fd",
+          roughness: 0.25,
+          metalness: 0.1,
+        })
+      );
+      wedge.castShadow = true;
+      wedge.receiveShadow = true;
+      rampGroup.add(wedge);
+    };
+
+    // Động lực học vật lý chính xác trên quỹ đạo máng -> mặt ngang
+    let sDist = 0; // Quãng đường tính từ đỉnh máng
+    let speed = 0;
+    let lastRunId = rampRunIdRef.current;
+    let wasRunning = false;
+
+    return {
+      update(dt) {
+        const {
+          releaseHeightCm: hCm,
+          energySurface: eSurf,
+          simRunning: running,
+        } = liveRef.current;
+
+        if (hCm !== builtHeightCm) {
+          builtHeightCm = hCm;
+          rebuildRampMesh(hCm);
+        }
+
+        if (eSurf.id !== currentEnergySurfId) {
+          currentEnergySurfId = eSurf.id;
+          if (floorMat.map) floorMat.map.dispose();
+          floorMat.map = createSurfaceTexture(THREE, currentEnergySurfId);
+          floorMat.roughness = eSurf.roughness;
+          floorMat.needsUpdate = true;
+        }
+
+        const hWorld = (hCm / 100) * 2.15;
+        const rampBase = rampJointX - rampStartX;
+        const rampLen = Math.hypot(rampBase, hWorld);
+        const slopeAngle = Math.atan2(hWorld, rampBase);
+        const mKg = 0.2;
+        const gReal = 10;
+        const totalJ = Number((mKg * gReal * (hCm / 100)).toFixed(2));
+
+        if (rampRunIdRef.current !== lastRunId) {
+          lastRunId = rampRunIdRef.current;
+          sDist = 0;
+          speed = 0;
+        }
+
+        if (running && !wasRunning && sDist > rampLen + 0.1 && speed === 0) {
+          // Tự động đưa vật về đỉnh máng nếu bấm chạy lại sau khi đã dừng
+          sDist = 0;
+          speed = 0;
+        }
+        wasRunning = running;
+
+        const gVisual = 4.6;
+        if (running) {
+          if (sDist < rampLen) {
+            const acc =
+              gVisual *
+              (Math.sin(slopeAngle) - 0.03 * Math.cos(slopeAngle));
+            speed += acc * dt;
+            sDist += speed * dt;
+          } else {
+            const decel = gVisual * eSurf.muKinetic * 1.15;
+            speed = Math.max(0, speed - decel * dt);
+            sDist += speed * dt;
+            if (sDist > rampLen + 3.45) {
+              sDist = rampLen + 3.45;
+              speed = 0;
+            }
+          }
+        }
+
+        // Tọa độ 3D của khối vật trên máng hoặc mặt ngang
+        let bx;
+        let by;
+        let rotZ;
+        let heightRatio;
+
+        if (sDist < rampLen) {
+          const frac = Math.max(0.08, sDist / rampLen);
+          bx = rampStartX + frac * rampBase;
+          by = trackTopY + (1 - frac) * hWorld;
+          rotZ = -slopeAngle;
+          heightRatio = (1 - frac) / (1 - 0.08);
+        } else {
+          const flatX = sDist - rampLen;
+          bx = rampJointX + flatX;
+          by = trackTopY;
+          rotZ = 0;
+          heightRatio = 0;
+        }
+
+        heightRatio = Math.max(0, Math.min(1, heightRatio));
+        const normalX = -Math.sin(rotZ);
+        const normalY = Math.cos(rotZ);
+        sliderBlock.position.set(
+          bx + normalX * 0.12,
+          by + normalY * 0.12,
+          0
+        );
+        sliderBlock.rotation.z = rotZ;
+
+        // Tính năng lượng bảo toàn W_t + W_d + Q = W_tổng
+        const maxRampSpeed = Math.sqrt(
+          2 *
+            gVisual *
+            (rampLen * 0.92) *
+            (Math.sin(slopeAngle) - 0.03 * Math.cos(slopeAngle))
+        );
+        const wt = Number((totalJ * heightRatio).toFixed(2));
+        const remaining = Math.max(0, totalJ - wt);
+        const wdRatio =
+          maxRampSpeed > 0 ? Math.min(1, Math.pow(speed / maxRampSpeed, 2)) : 0;
+        const wd = running
+          ? Number(Math.min(remaining, totalJ * wdRatio).toFixed(2))
+          : sDist === 0
+            ? 0
+            : Number(Math.min(remaining, totalJ * wdRatio).toFixed(2));
+        const q = Number(Math.max(0, totalJ - wt - wd).toFixed(2));
+
+        const heatRatio = totalJ > 0 ? q / totalJ : 0;
+        sliderMat.color.set(heatRatio > 0.45 ? "#ef4444" : "#f97316");
+        sliderMat.emissiveIntensity = heatRatio * 0.55;
+
+        stateSprite.position.set(
+          sliderBlock.position.x,
+          sliderBlock.position.y + 0.36,
+          0
+        );
+        updateLabelSprite(
+          stateSprite,
+          sDist === 0
+            ? `W_t = ${wt.toFixed(2)} J`
+            : speed > 0.02
+              ? `W_đ=${wd.toFixed(2)}J | Q=${q.toFixed(2)}J`
+              : `Đã dừng • Nhiệt Q = ${q.toFixed(2)} J`,
+          {
+            bg:
+              heatRatio > 0.5
+                ? "rgba(194, 65, 12, 0.92)"
+                : "rgba(3, 105, 161, 0.9)",
+          }
+        );
+
+        if (running) {
+          setEnergySnapshot({
+            wt,
+            wd,
+            q,
+            total: totalJ,
+            posRatio: Math.min(1, sDist / (rampLen + 3.2)),
+          });
+          if (sDist >= rampLen && speed === 0) {
+            setSimRunning(false);
+          }
+        }
+      },
+    };
+  }, []);
+
   const energyChartData = [
     { name: "Thế năng", val: energySnapshot.wt, color: "#0284c7" },
     { name: "Động năng", val: energySnapshot.wd, color: "#16a34a" },
@@ -296,11 +923,18 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
     { name: "Tổng W", val: energySnapshot.total, color: "#7c3aed" },
   ];
 
+  const cameraPreset =
+    activityId === "luc-dan-hoi"
+      ? { pos: [0.2, 1.85, 3.85], target: [0.05, 1.55, 0] }
+      : activityId === "luc-ma-sat"
+        ? { pos: [0.4, 1.65, 3.6], target: [0.1, 0.45, 0] }
+        : { pos: [0.1, 1.8, 4.35], target: [-0.2, 0.55, 0] };
+
   return (
     <SimulationShell
       title={experiment.title}
-      subtitle="Ba thí nghiệm tách biệt: biến dạng đàn hồi của lò xo, lực ma sát nghỉ – trượt và sự chuyển hóa cơ năng thành nhiệt năng."
-      badge="KHTN 6 • Lực & Năng lượng"
+      subtitle="Phòng thí nghiệm 3D tương tác: xoay góc nhìn 360° khảo sát biến dạng lò xo, lực ma sát và chuyển hóa cơ năng."
+      badge="KHTN 6 • Vật lý 3D"
       activities={experiment.activities}
       activeActivityId={activityId}
       onActivityChange={(id) => {
@@ -333,10 +967,13 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
             {permanentlyDamaged && (
               <button
                 type="button"
-                onClick={handleReset}
-                className="w-full cursor-pointer rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white hover:bg-rose-700"
+                onClick={() => {
+                  setPermanentlyDamaged(false);
+                  setHangingMassG(100);
+                }}
+                className="w-full cursor-pointer rounded-xl bg-rose-600 py-2 text-xs font-semibold text-white hover:bg-rose-700"
               >
-                ↺ Thay lò xo mới (Khôi phục l₀ = 10,0 cm)
+                Thay lò xo mới nguyên vẹn (l₀ = 10,0 cm)
               </button>
             )}
           </>
@@ -344,7 +981,7 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
           <>
             <div>
               <label className="block text-xs font-bold text-text-primary">
-                Chất liệu bề mặt tiếp xúc
+                Chất liệu bề mặt tiếp xúc 3D
               </label>
               <select
                 value={surfaceId}
@@ -360,7 +997,7 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
             </div>
 
             <ParamSlider
-              label="Khối lượng khối gỗ"
+              label="Khối lượng khối gỗ (+ gia trọng)"
               symbol="m"
               value={blockMassG}
               min={200}
@@ -384,7 +1021,7 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
         ) : (
           <>
             <ParamSlider
-              label="Độ cao thả vật trên máng"
+              label="Độ cao thả vật trên máng 3D"
               symbol="h₀"
               value={releaseHeightCm}
               min={30}
@@ -466,7 +1103,11 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
             <MetricCard
               label="Trạng thái khối gỗ"
               value={isSliding ? "Đang trượt" : "Đứng yên"}
-              subtext={isSliding ? "Xuất hiện ma sát trượt" : "Ma sát nghỉ cân bằng F_kéo"}
+              subtext={
+                isSliding
+                  ? "Xuất hiện ma sát trượt"
+                  : "Ma sát nghỉ cân bằng F_kéo"
+              }
               tone={isSliding ? "primary" : "violet"}
             />
           </MetricGrid>
@@ -504,273 +1145,71 @@ export default function Khtn6LucNangLuongSim({ experiment }) {
         )
       }
       bottomPanel={
-        <MeasurementTable
-          columns={[
-            { key: "activity", label: "Hoạt động" },
-            { key: "input", label: "Thông số đầu vào" },
-            { key: "output", label: "Kết quả đo", align: "right" },
-            { key: "conclusion", label: "Nhận xét" },
-          ]}
-          rows={records}
-          onRemoveRow={(id) =>
-            setRecords((prev) => prev.filter((r) => r.id !== id))
-          }
-          onClear={() => setRecords([])}
-        />
+        <div className="space-y-4">
+          {activityId === "chuyen-hoa-nang-luong" && (
+            <div className="rounded-2xl border border-border/80 bg-surface p-4">
+              <p className="mb-2 text-xs font-extrabold uppercase tracking-wide text-text-primary">
+                Biểu đồ bảo toàn &amp; chuyển hóa năng lượng thời gian thực (J)
+              </p>
+              <div className="h-44 w-full">
+                {mounted ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={energyChartData}
+                      margin={{ top: 8, right: 12, left: -16, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                      <YAxis
+                        domain={[0, Math.max(1.8, energySnapshot.total + 0.2)]}
+                        tick={{ fontSize: 11 }}
+                      />
+                      <Tooltip formatter={(val) => [`${val} J`, "Năng lượng"]} />
+                      <Bar dataKey="val" radius={[6, 6, 0, 0]}>
+                        {energyChartData.map((entry) => (
+                          <Cell key={entry.name} fill={entry.color} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          <MeasurementTable
+            columns={[
+              { key: "activity", label: "Hoạt động" },
+              { key: "input", label: "Thông số đầu vào" },
+              { key: "output", label: "Kết quả đo", align: "right" },
+              { key: "conclusion", label: "Nhận xét" },
+            ]}
+            rows={records}
+            onRemoveRow={(id) =>
+              setRecords((prev) => prev.filter((r) => r.id !== id))
+            }
+            onClear={() => setRecords([])}
+          />
+        </div>
       }
     >
-      {activityId === "luc-dan-hoi" && (
-        <div className="space-y-3">
-          {permanentlyDamaged && (
-            <SafetyBanner
-              variant="danger"
-              title="Lò xo đã vượt quá giới hạn đàn hồi (> 250 g)!"
-              message="Lò xo bị biến dạng dẻo, không thể tự khôi phục về chiều dài tự nhiên 10,0 cm khi tháo quả nặng và độ dãn không còn tỉ lệ thuận với lực kéo."
-            />
-          )}
-          <svg
-            viewBox="0 0 520 240"
-            className="h-60 w-full rounded-xl bg-linear-to-b from-sky-50/60 to-background"
-            role="img"
-            aria-label="Mô phỏng độ dãn của lò xo"
-          >
-            {/* Giá treo */}
-            <rect x={160} y={16} width={160} height={10} rx={4} fill="#475569" />
-            {/* Thước thẳng đo độ dãn (1 cm = 5.5 px, mốc 0 tại y = 26) */}
-            <rect
-              x={315}
-              y={24}
-              width={42}
-              height={196}
-              rx={5}
-              fill="#fef9c3"
-              stroke="#ca8a04"
-              strokeWidth="1.6"
-            />
-            {[0, 5, 10, 15, 20, 25, 30].map((cm) => {
-              const y = 26 + cm * 5.5;
-              return (
-                <g key={cm}>
-                  <line
-                    x1={315}
-                    y1={y}
-                    x2={328}
-                    y2={y}
-                    stroke="#854d0e"
-                    strokeWidth="1.4"
-                  />
-                  <text x={333} y={y + 3.5} fontSize="9.5" fill="#713f12" fontWeight="700">
-                    {cm}
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* Vạch l0 */}
-            <line
-              x1={190}
-              y1={26 + 10 * 5.5}
-              x2={314}
-              y2={26 + 10 * 5.5}
-              stroke="#0284c7"
-              strokeDasharray="4 3"
-              strokeWidth="1.5"
-            />
-            <text x={140} y={26 + 10 * 5.5 + 4} fontSize="10" fill="#0369a1" fontWeight="700">
-              l₀ = 10 cm
-            </text>
-
-            {/* Lò xo xoắn */}
-            {(() => {
-              const topY = 26;
-              const endY = 26 + currentLCm * 5.5;
-              const coils = 9;
-              const seg = (endY - topY) / coils;
-              let d = `M 240 ${topY}`;
-              for (let i = 0; i < coils; i++) {
-                const yMid = topY + i * seg + seg / 2;
-                const yNext = topY + (i + 1) * seg;
-                const xOffset = i % 2 === 0 ? 18 : -18;
-                d += ` L ${240 + xOffset} ${yMid} L 240 ${yNext}`;
-              }
-              return (
-                <g>
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={permanentlyDamaged ? "#e11d48" : "#0f172a"}
-                    strokeWidth="2.8"
-                    strokeLinejoin="round"
-                  />
-                  <line
-                    x1={240}
-                    y1={endY}
-                    x2={314}
-                    y2={endY}
-                    stroke="#16a34a"
-                    strokeDasharray="3 3"
-                    strokeWidth="1.8"
-                  />
-                  {hangingMassG > 0 && (
-                    <g>
-                      <rect
-                        x={214}
-                        y={endY}
-                        width={52}
-                        height={28 + hangingMassG * 0.04}
-                        rx={6}
-                        fill="#f97316"
-                        stroke="#c2410c"
-                        strokeWidth="2"
-                      />
-                      <text
-                        x={240}
-                        y={endY + 18}
-                        textAnchor="middle"
-                        fill="#ffffff"
-                        fontSize="11"
-                        fontWeight="800"
-                      >
-                        {hangingMassG} g
-                      </text>
-                    </g>
-                  )}
-                </g>
-              );
-            })()}
-          </svg>
-        </div>
-      )}
-
-      {activityId === "luc-ma-sat" && (
-        <svg
-          viewBox="0 0 540 210"
-          className="h-52 w-full rounded-xl bg-linear-to-b from-amber-50/50 to-background"
-          role="img"
-          aria-label="Mô phỏng lực ma sát nghỉ và ma sát trượt"
-        >
-          {/* Mặt bàn tiếp xúc */}
-          <rect
-            x={36}
-            y={146}
-            width={468}
-            height={22}
-            rx={4}
-            fill={surface.color}
-            stroke="#64748b"
-            strokeWidth="2"
+      <div className="space-y-3">
+        {activityId === "luc-dan-hoi" && permanentlyDamaged && (
+          <SafetyBanner
+            variant="danger"
+            title="Lò xo đã vượt quá giới hạn đàn hồi (> 250 g)!"
+            message="Lò xo bị biến dạng dẻo trong không gian 3D, không thể tự khôi phục về chiều dài tự nhiên 10,0 cm khi tháo quả nặng."
           />
-          <text x={270} y={161} textAnchor="middle" fontSize="11" fontWeight="700" fill="#1e293b">
-            {surface.name}
-          </text>
+        )}
 
-          {/* Khối gỗ */}
-          <rect
-            x={isSliding ? 215 : 185}
-            y={94}
-            width={110}
-            height={52}
-            rx={8}
-            fill="#d97706"
-            stroke="#92400e"
-            strokeWidth="2.4"
-          />
-          <text
-            x={(isSliding ? 215 : 185) + 55}
-            y={124}
-            textAnchor="middle"
-            fill="#ffffff"
-            fontSize="12"
-            fontWeight="800"
-          >
-            Gỗ {blockMassG} g
-          </text>
-
-          {/* Vector lực kéo sang phải */}
-          {pullForceN > 0 && (
-            <g>
-              <line
-                x1={(isSliding ? 215 : 185) + 110}
-                y1={120}
-                x2={(isSliding ? 215 : 185) + 110 + pullForceN * 28}
-                y2={120}
-                stroke="#16a34a"
-                strokeWidth="4"
-              />
-              <text
-                x={(isSliding ? 215 : 185) + 118 + pullForceN * 14}
-                y={108}
-                textAnchor="middle"
-                fill="#15803d"
-                fontSize="11"
-                fontWeight="800"
-              >
-                F_kéo = {pullForceN.toFixed(2)} N →
-              </text>
-            </g>
-          )}
-
-          {/* Vector lực ma sát ngược chiều sang trái */}
-          {actualFrictionN > 0 && (
-            <g>
-              <line
-                x1={isSliding ? 215 : 185}
-                y1={134}
-                x2={(isSliding ? 215 : 185) - actualFrictionN * 28}
-                y2={134}
-                stroke="#e11d48"
-                strokeWidth="4"
-              />
-              <text
-                x={(isSliding ? 215 : 185) - 10 - actualFrictionN * 14}
-                y={84}
-                textAnchor="middle"
-                fill="#be123c"
-                fontSize="11"
-                fontWeight="800"
-              >
-                ← F_ms = {actualFrictionN.toFixed(2)} N
-              </text>
-            </g>
-          )}
-        </svg>
-      )}
-
-      {activityId === "chuyen-hoa-nang-luong" && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-          <div className="md:col-span-7">
-            <canvas
-              ref={matterCanvasRef}
-              width={520}
-              height={215}
-              className="w-full rounded-xl border border-border/70 bg-background"
-            />
-          </div>
-          <div className="h-52 rounded-xl border border-border/70 bg-background/60 p-2 md:col-span-5">
-            {mounted ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={energyChartData}
-                  margin={{ top: 10, right: 6, left: -18, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-                  <YAxis
-                    domain={[0, Math.max(1.8, energySnapshot.total + 0.2)]}
-                    tick={{ fontSize: 10 }}
-                  />
-                  <Tooltip formatter={(val) => [`${val} J`, "Năng lượng"]} />
-                  <Bar dataKey="val" radius={[6, 6, 0, 0]}>
-                    {energyChartData.map((entry) => (
-                      <Cell key={entry.name} fill={entry.color} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            ) : null}
-          </div>
-        </div>
-      )}
+        <ThreeStage
+          sceneKey={activityId}
+          height={340}
+          cameraPosition={cameraPreset.pos}
+          cameraTarget={cameraPreset.target}
+          onSetup={setupThreeScene}
+        />
+      </div>
     </SimulationShell>
   );
 }

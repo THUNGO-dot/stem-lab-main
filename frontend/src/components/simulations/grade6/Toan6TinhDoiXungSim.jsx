@@ -1,17 +1,30 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   MeasurementTable,
   MetricCard,
   MetricGrid,
   ParamSlider,
   SimulationShell,
+  ThreeStage,
+  createLabelSprite,
+  updateLabelSprite,
 } from "../common";
 
 const ACTIVITIES = [
-  { id: "truc-doi-xung", label: "1. Trục đối xứng (Gấp đôi hình)" },
-  { id: "tam-doi-xung", label: "2. Tâm đối xứng (Quay 180° quanh tâm O)" },
+  {
+    id: "truc-doi-xung",
+    title: "Hoạt động 1: Kiểm tra trục đối xứng bằng phép gấp đôi hình 3D",
+    description:
+      "Gấp nửa tờ giấy hình phẳng xoay 180° trong không gian 3 chiều qua đường thẳng d để quan sát trực tiếp hai nửa có chồng khít lên nhau hay không.",
+  },
+  {
+    id: "tam-doi-xung",
+    title: "Hoạt động 2: Kiểm tra tâm đối xứng bằng phép quay 180° quanh chốt O",
+    description:
+      "Quay tấm hình phẳng quanh trục thẳng đứng đi qua tâm O một góc đúng 180° trên mặt bàn 3D để đối chiếu với khung hình gốc.",
+  },
 ];
 
 const SQRT3_2 = Math.cos(Math.PI / 6);
@@ -21,148 +34,140 @@ function makeRegularPolygon(sides, radius, startDeg = 0) {
   for (let i = 0; i < sides; i += 1) {
     const rad = ((startDeg + (i * 360) / sides) * Math.PI) / 180;
     pts.push([
-      Number((radius * Math.cos(rad)).toFixed(2)),
-      Number((radius * Math.sin(rad)).toFixed(2)),
+      Number((radius * Math.cos(rad)).toFixed(3)),
+      Number((radius * Math.sin(rad)).toFixed(3)),
     ]);
   }
   return pts;
 }
 
+// Tọa độ chuẩn hóa trong hệ 3D mặt bàn (bán kính ~ 1.35 đơn vị)
 const SHAPES = [
   {
     id: "square",
     name: "Hình vuông",
     vertices: [
-      [-68, -68],
-      [68, -68],
-      [68, 68],
-      [-68, 68],
+      [-1.05, -1.05],
+      [1.05, -1.05],
+      [1.05, 1.05],
+      [-1.05, 1.05],
     ],
     axes: [0, 45, 90, 135],
     infiniteAxes: false,
     axesLabel: "4 trục đối xứng",
     hasCenter: true,
     groupLabel: "Vừa có trục đối xứng, vừa có tâm đối xứng",
-    note: "Hình vuông có 4 trục đối xứng (2 đường chéo và 2 đường thẳng đi qua trung điểm các cặp cạnh đối) và tâm đối xứng là giao điểm O của hai đường chéo.",
+    note: "Hình vuông có 4 trục đối xứng (2 đường chéo và 2 đường đi qua trung điểm cặp cạnh đối) và tâm đối xứng O là giao điểm hai đường chéo.",
   },
   {
     id: "rectangle",
     name: "Hình chữ nhật (a ≠ b)",
     vertices: [
-      [-92, -54],
-      [92, -54],
-      [92, 54],
-      [-92, 54],
+      [-1.42, -0.84],
+      [1.42, -0.84],
+      [1.42, 0.84],
+      [-1.42, 0.84],
     ],
     axes: [0, 90],
     infiniteAxes: false,
     axesLabel: "2 trục đối xứng",
     hasCenter: true,
     groupLabel: "Vừa có trục đối xứng, vừa có tâm đối xứng",
-    note: "Hình chữ nhật (không phải hình vuông) chỉ có 2 trục đối xứng đi qua trung điểm hai cặp cạnh đối. Lưu ý: Đường chéo KHÔNG phải là trục đối xứng (hãy thử gấp ở góc 30° hoặc 45° để kiểm chứng!).",
+    note: "Hình chữ nhật (không phải hình vuông) chỉ có 2 trục đối xứng. Hãy thử đặt đường gấp ở góc 30° hoặc 45° (chéo) rồi gấp 3D để thấy hai nửa lệch nhau rõ rệt!",
   },
   {
     id: "equilateral-triangle",
     name: "Tam giác đều",
     vertices: [
-      [0, -86],
-      [Number((86 * SQRT3_2).toFixed(2)), 43],
-      [Number((-86 * SQRT3_2).toFixed(2)), 43],
+      [0, -1.36],
+      [Number((1.36 * SQRT3_2).toFixed(3)), 0.68],
+      [Number((-1.36 * SQRT3_2).toFixed(3)), 0.68],
     ],
     axes: [30, 90, 150],
     infiniteAxes: false,
     axesLabel: "3 trục đối xứng",
     hasCenter: false,
     groupLabel: "Có trục đối xứng nhưng KHÔNG có tâm đối xứng",
-    note: "Tam giác đều có 3 trục đối xứng đi qua mỗi đỉnh và trung điểm cạnh đối diện, nhưng KHÔNG có tâm đối xứng: khi quay 180° quanh trọng tâm O, đỉnh hướng lên bị quay chúc xuống dưới.",
+    note: "Tam giác đều có 3 trục đối xứng, nhưng KHÔNG có tâm đối xứng: khi quay 180° quanh trọng tâm O, đỉnh nhọn quay ngược sang phía đối diện tạo thành hình sao 6 cánh.",
   },
   {
     id: "rhombus",
     name: "Hình thoi (không vuông)",
     vertices: [
-      [0, -84],
-      [56, 0],
-      [0, 84],
-      [-56, 0],
+      [0, -1.32],
+      [0.88, 0],
+      [0, 1.32],
+      [-0.88, 0],
     ],
     axes: [0, 90],
     infiniteAxes: false,
     axesLabel: "2 trục đối xứng",
     hasCenter: true,
     groupLabel: "Vừa có trục đối xứng, vừa có tâm đối xứng",
-    note: "Hình thoi (không phải hình vuông) có 2 trục đối xứng chính là hai đường chéo vuông góc, và tâm đối xứng là giao điểm O của hai đường chéo.",
+    note: "Hình thoi có 2 trục đối xứng chính là hai đường chéo vuông góc, và giao điểm O của hai đường chéo là tâm đối xứng.",
   },
   {
     id: "parallelogram",
     name: "Hình bình hành tổng quát",
     vertices: [
-      [-64, -48],
-      [92, -48],
-      [64, 48],
-      [-92, 48],
+      [-0.98, -0.76],
+      [1.42, -0.76],
+      [0.98, 0.76],
+      [-1.42, 0.76],
     ],
     axes: [],
     infiniteAxes: false,
     axesLabel: "0 trục đối xứng",
     hasCenter: true,
     groupLabel: "Có tâm đối xứng nhưng KHÔNG có trục đối xứng",
-    note: "Hình bình hành tổng quát KHÔNG có trục đối xứng nào (gấp theo hướng nào hai nửa cũng lệch nhau), nhưng CÓ tâm đối xứng là giao điểm O của hai đường chéo (quay 180° chồng khít hoàn toàn).",
+    note: "Hình bình hành tổng quát KHÔNG có trục đối xứng nào (gấp 3D theo góc nào cũng bị thò ra ngoài), nhưng quay 180° quanh O lại chồng khít hoàn toàn!",
   },
   {
     id: "isosceles-trapezoid",
     name: "Hình thang cân",
     vertices: [
-      [-48, -54],
-      [48, -54],
-      [88, 54],
-      [-88, 54],
+      [-0.76, -0.84],
+      [0.76, -0.84],
+      [1.38, 0.84],
+      [-1.38, 0.84],
     ],
     axes: [90],
     infiniteAxes: false,
     axesLabel: "1 trục đối xứng",
     hasCenter: false,
     groupLabel: "Có trục đối xứng nhưng KHÔNG có tâm đối xứng",
-    note: "Hình thang cân (hai đáy không bằng nhau) chỉ có 1 trục đối xứng đi qua trung điểm của hai đáy, và KHÔNG có tâm đối xứng (quay 180° làm đáy nhỏ đổi chỗ xuống dưới).",
+    note: "Hình thang cân (hai đáy khác nhau) chỉ có đúng 1 trục đối xứng nối trung điểm hai đáy (90°) và không có tâm đối xứng.",
   },
   {
     id: "regular-hexagon",
     name: "Lục giác đều",
-    vertices: makeRegularPolygon(6, 80, 0),
+    vertices: makeRegularPolygon(6, 1.26, 0),
     axes: [0, 30, 60, 90, 120, 150],
     infiniteAxes: false,
     axesLabel: "6 trục đối xứng",
     hasCenter: true,
     groupLabel: "Vừa có trục đối xứng, vừa có tâm đối xứng",
-    note: "Lục giác đều có 6 trục đối xứng (3 đường đi qua các cặp đỉnh đối diện và 3 đường đi qua trung điểm các cặp cạnh đối diện) cùng tâm đối xứng O.",
+    note: "Lục giác đều có 6 trục đối xứng (3 đường qua các cặp đỉnh đối diện, 3 đường qua trung điểm các cặp cạnh đối) và tâm đối xứng O.",
   },
   {
     id: "circle",
     name: "Hình tròn",
-    vertices: makeRegularPolygon(72, 76, 0),
+    vertices: makeRegularPolygon(64, 1.2, 0),
     axes: [],
     infiniteAxes: true,
     axesLabel: "Vô số trục đối xứng",
     hasCenter: true,
     groupLabel: "Vừa có trục đối xứng (vô số), vừa có tâm đối xứng",
-    note: "Mọi đường thẳng đi qua tâm O của hình tròn đều là trục đối xứng (vô số trục đối xứng), và tâm O cũng chính là tâm đối xứng của hình tròn.",
+    note: "Mọi đường thẳng đi qua tâm O của hình tròn đều là trục đối xứng (vô số trục), và O cũng là tâm đối xứng.",
   },
 ];
 
 const PRESET_ANGLES = [0, 30, 45, 60, 90, 120, 135, 150];
 
-function pointsToSvg(pts) {
-  return pts.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
-}
-
-/**
- * Cắt đa giác lồi theo nửa mặt phẳng: sign * ((p.x)*ny - (p.y)*nx) >= 0
- * Với đường thẳng qua gốc O có vector chỉ phương u = (ux, uy), pháp tuyến n = (-uy, ux).
- * Tích có hướng p x u = x*uy - y*ux.
- */
-function clipPolygonHalfPlane(vertices, ux, uy, keepPositiveSide) {
+function clipPolygonHalfPlane(vertices, ux, uz, keepPositiveSide) {
   const out = [];
-  const evalSide = ([x, y]) => {
-    const val = x * uy - y * ux;
+  const evalSide = ([x, z]) => {
+    const val = x * uz - z * ux;
     return keepPositiveSide ? val : -val;
   };
 
@@ -192,28 +197,25 @@ function clipPolygonHalfPlane(vertices, ux, uy, keepPositiveSide) {
   return out;
 }
 
-/**
- * Chiếu trực giao nửa đa giác khi gấp 3D góc phi = pi * (foldPercent / 100) quanh trục u = (ux, uy)
- */
-function projectFoldedPolygon(vertices, ux, uy, foldPercent) {
-  const phi = (Math.PI * foldPercent) / 100;
-  const cosPhi = Math.cos(phi);
+function buildFlatExtrudeOnXZ(THREE, pts2D, thickness = 0.032) {
+  if (!pts2D || pts2D.length < 3) {
+    return new THREE.BufferGeometry();
+  }
+  const shape = new THREE.Shape();
+  // Lưu ý: rotateX(Math.PI / 2) biến (x, y_shape, z_shape) -> (x, -z_shape, y_shape)
+  shape.moveTo(pts2D[0][0], pts2D[0][1]);
+  for (let i = 1; i < pts2D.length; i += 1) {
+    shape.lineTo(pts2D[i][0], pts2D[i][1]);
+  }
+  shape.closePath();
 
-  return vertices.map(([x, y]) => {
-    const dot = x * ux + y * uy;
-    const parX = dot * ux;
-    const parY = dot * uy;
-    const perpX = x - parX;
-    const perpY = y - parY;
-    return [parX + perpX * cosPhi, parY + perpY * cosPhi];
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: false,
   });
-}
-
-function rotatePolygon(vertices, angleDeg) {
-  const rad = (angleDeg * Math.PI) / 180;
-  const c = Math.cos(rad);
-  const s = Math.sin(rad);
-  return vertices.map(([x, y]) => [x * c - y * s, x * s + y * c]);
+  geo.rotateX(Math.PI / 2);
+  geo.translate(0, thickness, 0);
+  return geo;
 }
 
 export default function Toan6TinhDoiXungSim({ experiment }) {
@@ -222,7 +224,6 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
   const [axisAngle, setAxisAngle] = useState(90);
   const [foldPercent, setFoldPercent] = useState(100);
   const [rotationDeg, setRotationDeg] = useState(180);
-  const [showAllAxes, setShowAllAxes] = useState(false);
   const [logs, setLogs] = useState([]);
 
   const shape = useMemo(
@@ -235,28 +236,291 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
     return shape.axes.includes(axisAngle);
   }, [shape, axisAngle]);
 
-  const foldGeometry = useMemo(() => {
-    const rad = (axisAngle * Math.PI) / 180;
-    const ux = Math.cos(rad);
-    const uy = Math.sin(rad);
+  const liveSnapshot = {
+    activityId,
+    shape,
+    axisAngle,
+    foldPercent,
+    rotationDeg,
+    isAxisValid,
+  };
+  const liveRef = useRef(liveSnapshot);
+  useLayoutEffect(() => {
+    liveRef.current = liveSnapshot;
+  });
 
-    const fixedHalf = clipPolygonHalfPlane(shape.vertices, ux, uy, false);
-    const movingHalf = clipPolygonHalfPlane(shape.vertices, ux, uy, true);
-    const foldedHalf = projectFoldedPolygon(movingHalf, ux, uy, foldPercent);
+  const setupThreeScene = useCallback(({ THREE, scene, sceneKey }) => {
+    const mode = sceneKey || liveRef.current.activityId || "truc-doi-xung";
+
+    // Bảng lưới gỗ/acrylic đặt trên bàn
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 0.06, 3.6),
+      new THREE.MeshStandardMaterial({
+        color: "#ffffff",
+        roughness: 0.65,
+      })
+    );
+    board.position.y = 0.03;
+    board.receiveShadow = true;
+    scene.add(board);
+
+    const fineGrid = new THREE.GridHelper(3.6, 18, "#94a3b8", "#e2e8f0");
+    fineGrid.position.y = 0.063;
+    scene.add(fineGrid);
+
+    // Chốt tâm O màu đỏ ở gốc (0, 0, 0)
+    const centerPin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.04, 0.24, 18),
+      new THREE.MeshStandardMaterial({ color: "#dc2626", roughness: 0.3 })
+    );
+    centerPin.position.set(0, 0.14, 0);
+    centerPin.castShadow = true;
+    scene.add(centerPin);
+
+    const oSprite = createLabelSprite("Tâm O", {
+      bg: "rgba(220, 38, 38, 0.92)",
+      scale: 0.26,
+    });
+    oSprite.position.set(0, 0.36, 0);
+    scene.add(oSprite);
+
+    // Viền bóng mờ của hình gốc trên mặt bảng để đối chiếu
+    const ghostMat = new THREE.LineBasicMaterial({ color: "#64748b" });
+    const ghostOutline = new THREE.LineLoop(new THREE.BufferGeometry(), ghostMat);
+    ghostOutline.position.y = 0.068;
+    scene.add(ghostOutline);
+
+    if (mode === "truc-doi-xung") {
+      const fixedMat = new THREE.MeshStandardMaterial({
+        color: "#7c3aed",
+        roughness: 0.4,
+        metalness: 0.08,
+        transparent: true,
+        opacity: 0.85,
+      });
+      const fixedMesh = new THREE.Mesh(new THREE.BufferGeometry(), fixedMat);
+      fixedMesh.position.y = 0.064;
+      fixedMesh.castShadow = true;
+      fixedMesh.receiveShadow = true;
+      scene.add(fixedMesh);
+
+      const flapMat = new THREE.MeshStandardMaterial({
+        color: "#0ea5e9",
+        roughness: 0.35,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.9,
+      });
+      const flapPivot = new THREE.Group();
+      flapPivot.position.y = 0.098;
+      const flapMesh = new THREE.Mesh(new THREE.BufferGeometry(), flapMat);
+      flapMesh.castShadow = true;
+      flapPivot.add(flapMesh);
+      scene.add(flapPivot);
+
+      // Thanh trục bản lề 3D biểu diễn đường gấp d
+      const axisRodMat = new THREE.MeshStandardMaterial({
+        color: "#059669",
+        roughness: 0.25,
+        metalness: 0.4,
+      });
+      const axisRod = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.022, 0.022, 3.35, 16),
+        axisRodMat
+      );
+      axisRod.rotation.z = Math.PI / 2;
+      axisRod.position.y = 0.095;
+      scene.add(axisRod);
+
+      const axisLabel = createLabelSprite("Trục d (90°)", {
+        bg: "rgba(5, 150, 105, 0.92)",
+        scale: 0.3,
+      });
+      scene.add(axisLabel);
+
+      let builtKey = "";
+      let animFold = liveRef.current.foldPercent;
+      const axisQuat = new THREE.Quaternion();
+      const axisVec = new THREE.Vector3(1, 0, 0);
+
+      return {
+        update(dt) {
+          const {
+            shape: curShape,
+            axisAngle: deg,
+            foldPercent: targetFold,
+            isAxisValid: valid,
+          } = liveRef.current;
+
+          const rad = (deg * Math.PI) / 180;
+          const ux = Math.cos(rad);
+          const uz = Math.sin(rad);
+
+          const nextKey = `${curShape.id}|${deg}`;
+          if (nextKey !== builtKey) {
+            builtKey = nextKey;
+
+            const ringPts = curShape.vertices.map(
+              ([x, z]) => new THREE.Vector3(x, 0, z)
+            );
+            ghostOutline.geometry.dispose();
+            ghostOutline.geometry = new THREE.BufferGeometry().setFromPoints(
+              ringPts
+            );
+
+            const fixedPts = clipPolygonHalfPlane(
+              curShape.vertices,
+              ux,
+              uz,
+              false
+            );
+            const movingPts = clipPolygonHalfPlane(
+              curShape.vertices,
+              ux,
+              uz,
+              true
+            );
+
+            fixedMesh.geometry.dispose();
+            fixedMesh.geometry = buildFlatExtrudeOnXZ(THREE, fixedPts, 0.032);
+
+            flapMesh.geometry.dispose();
+            flapMesh.geometry = buildFlatExtrudeOnXZ(THREE, movingPts, 0.032);
+          }
+
+          // Nội suy mượt góc gập giấy 3D từ 0° -> 180° quanh vector trục (ux, 0, uz)
+          animFold += (targetFold - animFold) * Math.min(1, dt * 10);
+          if (Math.abs(targetFold - animFold) < 0.15) animFold = targetFold;
+
+          // Theo quy tắc bàn tay phải (axisVec x p)_y >= 0 nên góc quay dương +pi giúp tờ giấy gập VÒNG LÊN TRÊN (y > 0)
+          axisVec.set(ux, 0, uz).normalize();
+          const foldRad = (animFold / 100) * Math.PI;
+          axisQuat.setFromAxisAngle(axisVec, foldRad);
+          flapPivot.quaternion.copy(axisQuat);
+
+          axisRod.rotation.set(0, -rad, Math.PI / 2);
+          axisRodMat.color.set(valid ? "#059669" : "#e11d48");
+
+          if (animFold > 96) {
+            flapMat.color.set(valid ? "#10b981" : "#f43f5e");
+          } else {
+            flapMat.color.set("#0ea5e9");
+          }
+
+          axisLabel.position.set(ux * 1.55, 0.28, uz * 1.55);
+          updateLabelSprite(axisLabel, `Đường gấp d (${deg}°)`, {
+            bg: valid
+              ? "rgba(5, 150, 105, 0.92)"
+              : "rgba(225, 29, 72, 0.92)",
+          });
+        },
+      };
+    }
+
+    // ===== MODE 2: QUAY 180° QUANH CHỐT TÂM O TRÊN BÀN 3D =====
+    const baseGhostMesh = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      new THREE.MeshStandardMaterial({
+        color: "#cbd5e1",
+        transparent: true,
+        opacity: 0.48,
+        roughness: 0.7,
+      })
+    );
+    baseGhostMesh.position.y = 0.062;
+    scene.add(baseGhostMesh);
+
+    const rotGroup = new THREE.Group();
+    rotGroup.position.y = 0.098;
+    const rotMat = new THREE.MeshStandardMaterial({
+      color: "#7c3aed",
+      transparent: true,
+      opacity: 0.88,
+      roughness: 0.35,
+    });
+    const rotMesh = new THREE.Mesh(new THREE.BufferGeometry(), rotMat);
+    rotMesh.castShadow = true;
+    rotGroup.add(rotMesh);
+
+    // Đánh dấu chốt đỉnh A' trên tấm xoay
+    const markerA = new THREE.Mesh(
+      new THREE.SphereGeometry(0.065, 16, 16),
+      new THREE.MeshStandardMaterial({ color: "#f97316", roughness: 0.25 })
+    );
+    rotGroup.add(markerA);
+
+    const aPrimeSprite = createLabelSprite("A' (180°)", {
+      bg: "rgba(124, 58, 237, 0.92)",
+      scale: 0.28,
+    });
+    rotGroup.add(aPrimeSprite);
+    scene.add(rotGroup);
+
+    const aOrigMarker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 16, 16),
+      new THREE.MeshStandardMaterial({ color: "#334155" })
+    );
+    scene.add(aOrigMarker);
+
+    const aOrigSprite = createLabelSprite("Đỉnh gốc A", {
+      bg: "rgba(51, 65, 85, 0.9)",
+      scale: 0.26,
+    });
+    scene.add(aOrigSprite);
+
+    let builtShapeId = "";
+    let animDeg = liveRef.current.rotationDeg;
 
     return {
-      ux,
-      uy,
-      fixedPoints: pointsToSvg(fixedHalf),
-      movingOriginalPoints: pointsToSvg(movingHalf),
-      foldedPoints: pointsToSvg(foldedHalf),
-    };
-  }, [shape, axisAngle, foldPercent]);
+      update(dt) {
+        const { shape: curShape, rotationDeg: targetDeg } = liveRef.current;
 
-  const rotatedPoints = useMemo(
-    () => pointsToSvg(rotatePolygon(shape.vertices, rotationDeg)),
-    [shape, rotationDeg]
-  );
+        if (curShape.id !== builtShapeId) {
+          builtShapeId = curShape.id;
+          const ringPts = curShape.vertices.map(
+            ([x, z]) => new THREE.Vector3(x, 0, z)
+          );
+          ghostOutline.geometry.dispose();
+          ghostOutline.geometry = new THREE.BufferGeometry().setFromPoints(
+            ringPts
+          );
+
+          baseGhostMesh.geometry.dispose();
+          baseGhostMesh.geometry = buildFlatExtrudeOnXZ(
+            THREE,
+            curShape.vertices,
+            0.025
+          );
+
+          rotMesh.geometry.dispose();
+          rotMesh.geometry = buildFlatExtrudeOnXZ(
+            THREE,
+            curShape.vertices,
+            0.035
+          );
+
+          const [ax, az] = curShape.vertices[0];
+          aOrigMarker.position.set(ax, 0.09, az);
+          aOrigSprite.position.set(ax, 0.28, az);
+          markerA.position.set(ax, 0.04, az);
+          aPrimeSprite.position.set(ax, 0.24, az);
+        }
+
+        animDeg += (targetDeg - animDeg) * Math.min(1, dt * 9);
+        if (Math.abs(targetDeg - animDeg) < 0.15) animDeg = targetDeg;
+
+        rotGroup.rotation.y = -(animDeg * Math.PI) / 180;
+
+        if (Math.abs(animDeg - 180) < 2) {
+          rotMat.color.set(curShape.hasCenter ? "#10b981" : "#f43f5e");
+        } else {
+          rotMat.color.set("#7c3aed");
+        }
+
+        updateLabelSprite(aPrimeSprite, `A' (${Math.round(animDeg)}°)`);
+      },
+    };
+  }, []);
 
   const handleSelectShape = (newId) => {
     setShapeId(newId);
@@ -269,7 +533,6 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
     setAxisAngle(90);
     setFoldPercent(100);
     setRotationDeg(180);
-    setShowAllAxes(false);
     setLogs([]);
   };
 
@@ -280,7 +543,7 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
         {
           index: prev.length + 1,
           shape: shape.name,
-          operation: `Gấp theo đường ${axisAngle}° (${foldPercent}%)`,
+          operation: `Gấp 3D theo đường ${axisAngle}° (${foldPercent}%)`,
           matched:
             foldPercent < 100
               ? "Chưa gấp hết (cần 100%)"
@@ -296,7 +559,7 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
         {
           index: prev.length + 1,
           shape: shape.name,
-          operation: `Quay ${rotationDeg}° quanh tâm O`,
+          operation: `Quay 3D ${rotationDeg}° quanh tâm O`,
           matched:
             rotationDeg < 180
               ? "Chưa quay đủ 180°"
@@ -309,43 +572,11 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
     }
   };
 
-  const steps = [
-    {
-      title: "Chọn mẫu hình phẳng trong bộ 8 hình cơ bản",
-      description:
-        "Thử lần lượt hình vuông, hình chữ nhật (a ≠ b), tam giác đều, hình bình hành, hình thang cân, lục giác đều và hình tròn.",
-    },
-    {
-      title: "Kiểm tra trục đối xứng bằng thao tác gấp đôi (100%)",
-      description:
-        "Chọn góc đường gấp d và kéo thanh gấp hình đến 100%. Nếu hai nửa chồng khít lên nhau thì d là một trục đối xứng.",
-    },
-    {
-      title: "Kiểm tra tâm đối xứng bằng phép quay 180° quanh O",
-      description:
-        "Chuyển sang Tab 2, kéo góc quay từ 0° đến đúng 180° quanh điểm O để xem hình mới có chồng khít lên hình ban đầu không.",
-    },
-    {
-      title: "Phân loại 3 nhóm hình dễ nhầm lẫn & ghi bảng",
-      description:
-        "Đối chiếu tam giác đều (3 trục, không tâm), hình bình hành tổng quát (0 trục, có tâm) và hình chữ nhật (2 trục, có tâm).",
-    },
-  ];
-
-  const currentStep =
-    logs.length > 0
-      ? 3
-      : activityId === "tam-doi-xung"
-        ? 2
-        : foldPercent === 100
-          ? 1
-          : 0;
-
   const controls = (
     <div className="space-y-4">
       <div>
         <p className="mb-1.5 text-xs font-bold text-slate-700">
-          Bộ 8 mẫu hình phẳng cơ bản
+          Bộ 8 mẫu hình phẳng trên bàn 3D
         </p>
         <div className="grid grid-cols-2 gap-1.5">
           {SHAPES.map((item) => {
@@ -355,7 +586,7 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectShape(item.id)}
-                className={`rounded-xl border px-2.5 py-2 text-left text-xs font-semibold transition ${
+                className={`cursor-pointer rounded-xl border px-2.5 py-2 text-left text-xs font-semibold transition ${
                   active
                     ? "border-violet-600 bg-violet-50 text-violet-900 shadow-xs"
                     : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -374,7 +605,7 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
       {activityId === "truc-doi-xung" ? (
         <>
           <ParamSlider
-            label="Góc nghiêng đường gấp (d)"
+            label="Góc đặt trục bản lề (d)"
             value={axisAngle}
             min={0}
             max={175}
@@ -392,7 +623,7 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
                   key={deg}
                   type="button"
                   onClick={() => setAxisAngle(deg)}
-                  className={`rounded-lg border px-2 py-1 text-xs font-bold transition ${
+                  className={`cursor-pointer rounded-lg border px-2 py-1 text-xs font-bold transition ${
                     axisAngle === deg
                       ? "border-violet-600 bg-violet-600 text-white"
                       : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
@@ -405,7 +636,7 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
           </div>
 
           <ParamSlider
-            label="Mức độ gấp giấy qua đường (d)"
+            label="Độ gập giấy 3D qua trục (d)"
             value={foldPercent}
             min={0}
             max={100}
@@ -417,28 +648,31 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => setFoldPercent((p) => (p === 100 ? 0 : 100))}
-              className="flex-1 rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-violet-700"
+              onClick={() => setFoldPercent(0)}
+              className="flex-1 cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
             >
-              {foldPercent === 100 ? "Mở phẳng giấy (0%)" : "Gấp khít đôi (100%)"}
+              Mở phẳng (0%)
             </button>
             <button
               type="button"
-              onClick={() => setShowAllAxes((v) => !v)}
-              className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
-                showAllAxes
-                  ? "border-emerald-600 bg-emerald-50 text-emerald-800"
-                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
+              onClick={() => setFoldPercent(50)}
+              className="flex-1 cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
             >
-              {showAllAxes ? "Ẩn đáp án trục" : "Hiện tất cả trục"}
+              Dựng 90° (50%)
+            </button>
+            <button
+              type="button"
+              onClick={() => setFoldPercent(100)}
+              className="flex-1 cursor-pointer rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white hover:bg-violet-700"
+            >
+              Gấp khít (100%)
             </button>
           </div>
         </>
       ) : (
         <>
           <ParamSlider
-            label="Góc quay quanh điểm tâm O"
+            label="Góc quay 3D quanh chốt tâm O"
             value={rotationDeg}
             min={0}
             max={180}
@@ -450,21 +684,21 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
             <button
               type="button"
               onClick={() => setRotationDeg(0)}
-              className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              className="flex-1 cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
             >
-              Về vị trí gốc (0°)
+              Gốc (0°)
             </button>
             <button
               type="button"
               onClick={() => setRotationDeg(90)}
-              className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              className="flex-1 cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
             >
               Quay 90°
             </button>
             <button
               type="button"
               onClick={() => setRotationDeg(180)}
-              className="flex-1 rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white hover:bg-violet-700"
+              className="flex-1 cursor-pointer rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white hover:bg-violet-700"
             >
               Quay 180°
             </button>
@@ -495,10 +729,10 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
         }
       />
       <MetricCard
-        label="Kiểm tra đường gấp d"
+        label="Kiểm tra gấp 3D qua d"
         value={
           foldPercent < 100
-            ? `Đang gấp ${foldPercent}%`
+            ? `Đang gập ${foldPercent}%`
             : isAxisValid
               ? `Khớp tại ${axisAngle}°`
               : `Lệch tại ${axisAngle}°`
@@ -556,263 +790,47 @@ export default function Toan6TinhDoiXungSim({ experiment }) {
       </div>
 
       <MeasurementTable
-        title="Bảng ghi kết quả kiểm tra tính đối xứng của hình phẳng"
+        title="Bảng ghi kết quả kiểm tra tính đối xứng 3D"
         columns={[
           { key: "index", label: "Lần" },
           { key: "shape", label: "Hình phẳng" },
-          { key: "operation", label: "Thao tác kiểm tra" },
+          { key: "operation", label: "Thao tác 3D" },
           { key: "matched", label: "Kết quả chồng khít" },
           { key: "summary", label: "Kết luận đặc trưng" },
         ]}
         rows={logs}
-        emptyText="Nhấn 'Ghi số liệu' trên thanh công cụ để lưu kết quả gấp hình hoặc quay 180°."
+        emptyText="Nhấn 'Ghi số liệu' trên thanh công cụ để lưu kết quả gấp giấy 3D hoặc quay 180°."
       />
     </div>
   );
 
   return (
     <SimulationShell
-      title={experiment?.title || "Khám phá trục đối xứng và tâm đối xứng của hình phẳng"}
-      subtitle="Bảng lưới hình học tương tác: gấp đôi kiểm tra trục đối xứng & quay 180° kiểm tra tâm đối xứng"
-      badge="Toán 6 • Hình học trực quan"
-      activities={ACTIVITIES}
+      title={
+        experiment?.title ||
+        "Khám phá trục đối xứng và tâm đối xứng của hình phẳng"
+      }
+      subtitle="Không gian hình học 3D: xoay camera quan sát trực tiếp nửa tấm hình gập vòng qua bản lề trục d và quay 180° quanh chốt O."
+      badge="Toán 6 • Hình học 3D"
+      activities={experiment?.activities || ACTIVITIES}
       activeActivityId={activityId}
       onActivityChange={setActivityId}
       onRecord={handleRecord}
       onReset={handleReset}
       controls={controls}
       metrics={metrics}
-      steps={steps}
-      currentStep={currentStep}
       bottomPanel={bottomPanel}
     >
-      <div className="flex flex-col items-center">
-        <div className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 px-1">
-          <span className="rounded-full bg-violet-100 px-3 py-1 text-xs font-bold text-violet-900">
-            {shape.name} — {shape.groupLabel}
-          </span>
-          <span
-            className={`rounded-full px-3 py-1 text-xs font-bold ${
-              activityId === "truc-doi-xung"
-                ? foldPercent === 100
-                  ? isAxisValid
-                    ? "bg-emerald-100 text-emerald-800"
-                    : "bg-rose-100 text-rose-800"
-                  : "bg-slate-100 text-slate-700"
-                : rotationDeg === 180
-                  ? shape.hasCenter
-                    ? "bg-emerald-100 text-emerald-800"
-                    : "bg-rose-100 text-rose-800"
-                  : "bg-slate-100 text-slate-700"
-            }`}
-          >
-            {activityId === "truc-doi-xung"
-              ? foldPercent === 100
-                ? isAxisValid
-                  ? `✓ Hai nửa chồng khít — Đường ${axisAngle}° LÀ trục đối xứng`
-                  : `✗ Hai nửa bị lệch — Đường ${axisAngle}° KHÔNG phải trục đối xứng`
-                : `Đang gập giấy: ${foldPercent}% (kéo tới 100% để đối chiếu)`
-              : rotationDeg === 180
-                ? shape.hasCenter
-                  ? "✓ Ảnh quay 180° chồng khít — Điểm O LÀ tâm đối xứng"
-                  : "✗ Ảnh quay 180° không chồng khít — Hình KHÔNG có tâm đối xứng"
-                : `Đang quay quanh O: ${rotationDeg}° (kéo tới 180° để kiểm tra)`}
-          </span>
-        </div>
+      <div className="space-y-3">
+        <ThreeStage
+          sceneKey={activityId}
+          height={335}
+          cameraPosition={[0, 3.15, 3.25]}
+          cameraTarget={[0, 0.08, 0]}
+          onSetup={setupThreeScene}
+        />
 
-        <svg
-          viewBox="-170 -135 340 270"
-          className="h-[310px] w-full max-w-[540px] rounded-2xl border border-slate-200 bg-white shadow-inner"
-        >
-          <defs>
-            <pattern
-              id="geoGrid6"
-              width="20"
-              height="20"
-              patternUnits="userSpaceOnUse"
-            >
-              <path
-                d="M 20 0 L 0 0 0 20"
-                fill="none"
-                stroke="#e2e8f0"
-                strokeWidth="0.9"
-              />
-            </pattern>
-          </defs>
-
-          <rect x="-170" y="-135" width="340" height="270" fill="url(#geoGrid6)" />
-          <line x1="-170" y1="0" x2="170" y2="0" stroke="#cbd5e1" strokeWidth="1" />
-          <line x1="0" y1="-135" x2="0" y2="135" stroke="#cbd5e1" strokeWidth="1" />
-
-          {activityId === "truc-doi-xung" ? (
-            <>
-              {/* Đường viền mờ toàn bộ hình phẳng gốc */}
-              <polygon
-                points={pointsToSvg(shape.vertices)}
-                fill="#f8fafc"
-                stroke="#94a3b8"
-                strokeWidth="1.5"
-                strokeDasharray="4 3"
-              />
-
-              {/* Hiển thị tất cả các trục đối xứng chuẩn nếu bật gợi ý */}
-              {showAllAxes &&
-                (shape.infiniteAxes
-                  ? [0, 22.5, 45, 67.5, 90, 112.5, 135, 157.5]
-                  : shape.axes
-                ).map((deg) => {
-                  const rad = (deg * Math.PI) / 180;
-                  const dx = 122 * Math.cos(rad);
-                  const dy = 122 * Math.sin(rad);
-                  return (
-                    <line
-                      key={deg}
-                      x1={-dx}
-                      y1={-dy}
-                      x2={dx}
-                      y2={dy}
-                      stroke="#10b981"
-                      strokeWidth="1.4"
-                      strokeDasharray="3 3"
-                      opacity="0.75"
-                    />
-                  );
-                })}
-
-              {/* Nửa hình cố định */}
-              <polygon
-                points={foldGeometry.fixedPoints}
-                fill="rgba(124, 58, 237, 0.24)"
-                stroke="#6d28d9"
-                strokeWidth="2.2"
-              />
-
-              {/* Nửa hình đang được gấp qua đường thẳng d */}
-              <polygon
-                points={foldGeometry.foldedPoints}
-                fill={
-                  foldPercent === 100
-                    ? isAxisValid
-                      ? "rgba(16, 185, 129, 0.42)"
-                      : "rgba(244, 63, 94, 0.42)"
-                    : "rgba(14, 165, 233, 0.38)"
-                }
-                stroke={
-                  foldPercent === 100
-                    ? isAxisValid
-                      ? "#059669"
-                      : "#e11d48"
-                    : "#0284c7"
-                }
-                strokeWidth="2.2"
-              />
-
-              {/* Đường gấp d đang khảo sát */}
-              <line
-                x1={-145 * foldGeometry.ux}
-                y1={-145 * foldGeometry.uy}
-                x2={145 * foldGeometry.ux}
-                y2={145 * foldGeometry.uy}
-                stroke={isAxisValid ? "#059669" : "#e11d48"}
-                strokeWidth="2.4"
-                strokeDasharray="7 4"
-              />
-              <text
-                x={116 * foldGeometry.ux + 8}
-                y={116 * foldGeometry.uy - 6}
-                fontSize="11"
-                fontWeight="bold"
-                fill={isAxisValid ? "#065f46" : "#9f1239"}
-              >
-                d ({axisAngle}°)
-              </text>
-            </>
-          ) : (
-            <>
-              {/* Hình gốc cố định (nét đứt) để đối chiếu sau phép quay */}
-              <polygon
-                points={pointsToSvg(shape.vertices)}
-                fill="rgba(148, 163, 184, 0.16)"
-                stroke="#64748b"
-                strokeWidth="2"
-                strokeDasharray="5 3"
-              />
-
-              {/* Đánh dấu đỉnh chuẩn A trên hình gốc để dễ theo dõi phép quay 180° */}
-              <circle
-                cx={shape.vertices[0][0]}
-                cy={shape.vertices[0][1]}
-                r="4.5"
-                fill="#475569"
-              />
-              <text
-                x={shape.vertices[0][0] + 7}
-                y={shape.vertices[0][1] - 6}
-                fontSize="10"
-                fontWeight="bold"
-                fill="#334155"
-              >
-                A
-              </text>
-
-              {/* Hình sau khi quay góc rotationDeg quanh tâm O */}
-              <polygon
-                points={rotatedPoints}
-                fill={
-                  rotationDeg === 180
-                    ? shape.hasCenter
-                      ? "rgba(16, 185, 129, 0.36)"
-                      : "rgba(244, 63, 94, 0.35)"
-                    : "rgba(124, 58, 237, 0.28)"
-                }
-                stroke={
-                  rotationDeg === 180
-                    ? shape.hasCenter
-                      ? "#059669"
-                      : "#e11d48"
-                    : "#7c3aed"
-                }
-                strokeWidth="2.4"
-              />
-
-              {/* Vị trí ảnh A' của đỉnh A khi quay */}
-              {(() => {
-                const [ax, ay] = rotatePolygon([shape.vertices[0]], rotationDeg)[0];
-                return (
-                  <>
-                    <line
-                      x1={shape.vertices[0][0]}
-                      y1={shape.vertices[0][1]}
-                      x2={ax}
-                      y2={ay}
-                      stroke="#94a3b8"
-                      strokeWidth="1.2"
-                      strokeDasharray="3 3"
-                    />
-                    <circle cx={ax} cy={ay} r="5" fill="#7c3aed" />
-                    <text
-                      x={ax + 8}
-                      y={ay + 12}
-                      fontSize="10"
-                      fontWeight="bold"
-                      fill="#5b21b6"
-                    >
-                      A&apos; ({rotationDeg}°)
-                    </text>
-                  </>
-                );
-              })()}
-            </>
-          )}
-
-          {/* Điểm tâm O ở chính giữa */}
-          <circle cx="0" cy="0" r="4.5" fill="#dc2626" stroke="#ffffff" strokeWidth="1.5" />
-          <text x="7" y="-6" fontSize="11" fontWeight="bold" fill="#dc2626">
-            O
-          </text>
-        </svg>
-
-        <div className="mt-3 w-full rounded-xl border border-violet-100 bg-violet-50/70 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
+        <div className="rounded-xl border border-violet-100 bg-violet-50/70 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
           <span className="font-bold text-violet-900">Nhận xét hình học: </span>
           {shape.note}
         </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -13,17 +13,31 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import {
   MeasurementTable,
   MetricCard,
   MetricGrid,
   SimulationShell,
+  ThreeStage,
+  createLabelSprite,
+  updateLabelSprite,
   useClientMounted,
 } from "../common";
 
 const ACTIVITIES = [
-  { id: "tung-dong-xu", label: "1. Tung đồng xu cân đối, đồng chất" },
-  { id: "gieo-xuc-xac", label: "2. Gieo xúc xắc 6 mặt cân đối, đồng chất" },
+  {
+    id: "tung-dong-xu",
+    title: "Hoạt động 1: Tung đồng xu cân đối, đồng chất (3D)",
+    description:
+      "Tung đồng xu 3D trên bàn thí nghiệm với tập kết quả có thể {S, N}, kiểm đếm số lần xuất hiện k và tính xác suất thực nghiệm k/N.",
+  },
+  {
+    id: "gieo-xuc-xac",
+    title: "Hoạt động 2: Gieo xúc xắc 6 mặt cân đối, đồng chất (3D)",
+    description:
+      "Gieo viên xúc xắc 3D 6 mặt với tập kết quả có thể {1, 2, 3, 4, 5, 6} và theo dõi sự ổn định của tỉ số k/N khi N tăng lớn.",
+  },
 ];
 
 const COIN_EVENTS = [
@@ -103,6 +117,94 @@ const DICE_PIPS = {
   ],
 };
 
+function createCoinFaceTexture(THREE, letter, subtitle, bgHex, ringHex) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  const grad = ctx.createRadialGradient(96, 90, 15, 128, 128, 126);
+  grad.addColorStop(0, "#ffffff");
+  grad.addColorStop(0.35, bgHex);
+  grad.addColorStop(1, ringHex);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(128, 128, 124, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "rgba(255,255,255,0.75)";
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(128, 128, 106, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "900 104px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(letter, 128, 116);
+
+  ctx.font = "800 24px system-ui, sans-serif";
+  ctx.fillText(subtitle, 128, 186);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createDiceFaceTexture(THREE, faceNum) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, 246, 246);
+
+  const pips = DICE_PIPS[faceNum] || DICE_PIPS[1];
+  const isRed = faceNum === 1 || faceNum === 4;
+  ctx.fillStyle = isRed ? "#dc2626" : "#1e1b4b";
+
+  pips.forEach(([px, py]) => {
+    const cx = (px / 100) * 256;
+    const cy = (py / 100) * 256;
+    const r = faceNum === 1 ? 30 : 21;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Góc quay chuẩn của Box 3D để đúng mặt số `face` hướng thẳng lên trục +Y.
+ * Thứ tự mặt của Three.js BoxGeometry: [+X:2, -X:5, +Y:1, -Y:6, +Z:3, -Z:4]
+ */
+function getDiceTargetEuler(face) {
+  switch (face) {
+    case 1:
+      return [0, 0, 0]; // +Y lên trên
+    case 6:
+      return [Math.PI, 0, 0]; // -Y lên trên
+    case 2:
+      return [0, 0, Math.PI / 2]; // +X quay sang +Y
+    case 5:
+      return [0, 0, -Math.PI / 2]; // -X quay sang +Y
+    case 3:
+      return [-Math.PI / 2, 0, 0]; // +Z quay sang +Y
+    case 4:
+      return [Math.PI / 2, 0, 0]; // -Z quay sang +Y
+    default:
+      return [0, 0, 0];
+  }
+}
+
 function gcd(a, b) {
   let x = Math.abs(a);
   let y = Math.abs(b);
@@ -120,13 +222,15 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
   const [coinEventId, setCoinEventId] = useState("coin-S");
   const [diceEventId, setDiceEventId] = useState("dice-6");
 
-  // Lưu danh sách toàn bộ kết quả để khi đổi Sự kiện vẫn tính lại chính xác k/N trên cùng chuỗi phép thử!
   const [coinOutcomes, setCoinOutcomes] = useState([]);
   const [diceOutcomes, setDiceOutcomes] = useState([]);
   const [logs, setLogs] = useState([]);
 
+  const rollTriggerRef = useRef({ seq: 0, batch: 1 });
+
   const isCoin = activityId === "tung-dong-xu";
   const outcomes = isCoin ? coinOutcomes : diceOutcomes;
+
   const activeEvent = useMemo(() => {
     if (isCoin) {
       return COIN_EVENTS.find((e) => e.id === coinEventId) || COIN_EVENTS[0];
@@ -190,7 +294,207 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
     };
   }, [outcomes, isCoin, activeEvent]);
 
+  const liveSnapshot = {
+    isCoin,
+    lastOutcome: stats.lastOutcome,
+    totalN: stats.totalN,
+    eventHit:
+      stats.lastOutcome !== null
+        ? activeEvent.check(stats.lastOutcome)
+        : null,
+  };
+  const liveRef = useRef(liveSnapshot);
+  useLayoutEffect(() => {
+    liveRef.current = liveSnapshot;
+  });
+
+  const setupThreeScene = useCallback(({ THREE, scene, sceneKey }) => {
+    const coinMode = sceneKey
+      ? sceneKey === "tung-dong-xu"
+      : liveRef.current.isCoin;
+
+    // Khay nỉ xanh lục viền gỗ sồi sang trọng để tung đồng xu / gieo xúc xắc
+    const trayFelt = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.9, 1.95, 0.1, 48),
+      new THREE.MeshStandardMaterial({
+        color: "#0f766e",
+        roughness: 0.88,
+      })
+    );
+    trayFelt.position.y = 0.05;
+    trayFelt.receiveShadow = true;
+    scene.add(trayFelt);
+
+    const trayRim = new THREE.Mesh(
+      new THREE.TorusGeometry(1.92, 0.1, 16, 48),
+      new THREE.MeshStandardMaterial({
+        color: "#92400e",
+        roughness: 0.45,
+        metalness: 0.1,
+      })
+    );
+    trayRim.rotation.x = Math.PI / 2;
+    trayRim.position.y = 0.12;
+    trayRim.castShadow = true;
+    scene.add(trayRim);
+
+    const resultSprite = createLabelSprite("Nhấn +1, +10... để tung 3D", {
+      bg: "rgba(30, 27, 75, 0.9)",
+      scale: 0.34,
+    });
+    resultSprite.position.set(0, 2.05, 0);
+    scene.add(resultSprite);
+
+    let actorMesh;
+    const baseRestY = coinMode ? 0.16 : 0.48;
+
+    if (coinMode) {
+      // CylinderGeometry materials: [cạnh bên, mặt trên (+Y = S), mặt dưới (-Y = N)]
+      const sideMat = new THREE.MeshStandardMaterial({
+        color: "#f59e0b",
+        metalness: 0.78,
+        roughness: 0.25,
+      });
+      const topMat = new THREE.MeshStandardMaterial({
+        map: createCoinFaceTexture(
+          THREE,
+          "S",
+          "MẶT SẤP",
+          "#7dd3fc",
+          "#0284c7"
+        ),
+        metalness: 0.45,
+        roughness: 0.28,
+      });
+      const bottomMat = new THREE.MeshStandardMaterial({
+        map: createCoinFaceTexture(
+          THREE,
+          "N",
+          "MẶT NGỬA",
+          "#fde047",
+          "#d97706"
+        ),
+        metalness: 0.45,
+        roughness: 0.28,
+      });
+
+      actorMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.62, 0.62, 0.11, 48),
+        [sideMat, topMat, bottomMat]
+      );
+      actorMesh.position.y = baseRestY;
+      actorMesh.castShadow = true;
+      scene.add(actorMesh);
+    } else {
+      // Viên xúc xắc bo tròn 6 mặt: [+X:2, -X:5, +Y:1, -Y:6, +Z:3, -Z:4]
+      const faceOrder = [2, 5, 1, 6, 3, 4];
+      const materials = faceOrder.map(
+        (num) =>
+          new THREE.MeshStandardMaterial({
+            map: createDiceFaceTexture(THREE, num),
+            roughness: 0.24,
+            metalness: 0.05,
+          })
+      );
+      actorMesh = new THREE.Mesh(
+        new RoundedBoxGeometry(0.76, 0.76, 0.76, 5, 0.11),
+        materials
+      );
+      actorMesh.rotation.order = "YXZ";
+      actorMesh.position.y = baseRestY;
+      actorMesh.castShadow = true;
+      scene.add(actorMesh);
+    }
+
+    let seenSeq = rollTriggerRef.current.seq;
+    let animProgress = 1; // 0 -> 1 khi đang bay lật / nảy trên bàn
+    let extraSpinsX = 4;
+    let extraSpinsZ = 2;
+    let yawEnd = 0.35;
+
+    return {
+      update(dt) {
+        const { lastOutcome, totalN, eventHit } = liveRef.current;
+
+        if (rollTriggerRef.current.seq !== seenSeq) {
+          seenSeq = rollTriggerRef.current.seq;
+          animProgress = 0;
+          extraSpinsX = 3 + Math.floor(Math.random() * 2);
+          extraSpinsZ = 2 + Math.floor(Math.random() * 2);
+          yawEnd = (Math.random() - 0.5) * 1.1;
+        }
+
+        if (animProgress < 1) {
+          animProgress = Math.min(1, animProgress + dt * 1.65);
+        }
+
+        // Quỹ đạo tung lên không trung + nảy nhẹ 1 nhịp trên thảm nỉ
+        let bounceH = 0;
+        if (animProgress < 0.72) {
+          const u = animProgress / 0.72;
+          bounceH = Math.sin(u * Math.PI) * 1.45;
+        } else if (animProgress < 1) {
+          const u = (animProgress - 0.72) / 0.28;
+          bounceH = Math.sin(u * Math.PI) * 0.28;
+        }
+        actorMesh.position.y = baseRestY + bounceH;
+
+        // Góc đích chính xác theo kết quả vừa tung / gieo
+        let targetRx = 0;
+        let targetRy = yawEnd;
+        let targetRz = 0;
+
+        if (coinMode) {
+          targetRx = lastOutcome === "N" ? Math.PI : 0;
+          targetRy = 0;
+        } else {
+          const [ex, ey, ez] = getDiceTargetEuler(lastOutcome || 6);
+          targetRx = ex;
+          targetRy = ey + yawEnd;
+          targetRz = ez;
+        }
+
+        const easeOut = 1 - Math.pow(1 - animProgress, 3);
+        const spinDecay = 1 - easeOut;
+
+        actorMesh.rotation.set(
+          targetRx + spinDecay * extraSpinsX * Math.PI * 2,
+          targetRy + spinDecay * Math.PI * 1.5,
+          targetRz +
+            (coinMode ? 0 : spinDecay * extraSpinsZ * Math.PI * 2)
+        );
+
+        if (totalN === 0) {
+          updateLabelSprite(
+            resultSprite,
+            coinMode
+              ? "Nhấn +1, +10... để tung đồng xu 3D"
+              : "Nhấn +1, +10... để gieo xúc xắc 3D",
+            { bg: "rgba(30, 27, 75, 0.88)" }
+          );
+        } else if (animProgress < 0.92) {
+          updateLabelSprite(resultSprite, "Đang tung ngẫu nhiên...", {
+            bg: "rgba(109, 40, 217, 0.9)",
+          });
+        } else {
+          const txt = coinMode
+            ? `Lần #${totalN}: Mặt ${lastOutcome === "S" ? "Sấp (S)" : "Ngửa (N)"}`
+            : `Lần #${totalN}: Mặt ${lastOutcome} chấm`;
+          updateLabelSprite(resultSprite, txt, {
+            bg: eventHit
+              ? "rgba(5, 150, 105, 0.94)"
+              : "rgba(51, 65, 85, 0.92)",
+          });
+        }
+      },
+    };
+  }, []);
+
   const runBatchTrials = (batchCount) => {
+    rollTriggerRef.current = {
+      seq: rollTriggerRef.current.seq + 1,
+      batch: batchCount,
+    };
     if (isCoin) {
       const added = Array.from({ length: batchCount }, () =>
         Math.random() < 0.5 ? "S" : "N"
@@ -225,46 +529,15 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
       ...prev,
       {
         index: prev.length + 1,
-        mode: isCoin ? "Tung đồng xu" : "Gieo xúc xắc 6 mặt",
+        mode: isCoin ? "Tung đồng xu 3D" : "Gieo xúc xắc 3D",
         event: activeEvent.label.replace(/^Sự kiện [ABC]: /, ""),
         totalN: stats.totalN,
         countK: stats.eventCountK,
         empirical: `${stats.eventCountK}/${stats.totalN} ≈ ${stats.empiricalDecimal} (${stats.empiricalPercent}%)`,
       },
     ]);
+    return true;
   };
-
-  const steps = [
-    {
-      title: "Liệt kê tập hợp các kết quả có thể xảy ra",
-      description:
-        "Tung đồng xu có 2 kết quả có thể: {S, N}. Gieo xúc xắc 6 mặt có 6 kết quả có thể: {1, 2, 3, 4, 5, 6}.",
-    },
-    {
-      title: "Chọn sự kiện cần quan sát & thử nghiệm số lần ít (10 lần)",
-      description:
-        "Nhấn +1 lần hoặc +10 lần để quan sát bảng kiểm đếm k và thấy tỉ số k/N còn dao động khá mạnh.",
-    },
-    {
-      title: "Tăng số lần thử lên 50, 200 và 1000 lần",
-      description:
-        "Tiếp tục nhấn +50, +200, +1000 lần và theo dõi đường đồ thị xác suất thực nghiệm k/N theo N.",
-    },
-    {
-      title: "Ghi bảng số liệu & rút ra nhận xét thực nghiệm",
-      description:
-        "Ghi kết quả k/N ở từng mốc N để so sánh sự ổn định của xác suất thực nghiệm khi số lần thử đủ lớn.",
-    },
-  ];
-
-  const currentStep =
-    logs.length > 0
-      ? 3
-      : stats.totalN >= 200
-        ? 2
-        : stats.totalN > 0
-          ? 1
-          : 0;
 
   const controls = (
     <div className="space-y-4">
@@ -293,7 +566,7 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
                 onClick={() =>
                   isCoin ? setCoinEventId(ev.id) : setDiceEventId(ev.id)
                 }
-                className={`w-full rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                className={`w-full cursor-pointer rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
                   active
                     ? "border-violet-600 bg-violet-50 text-violet-900 shadow-xs"
                     : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -308,7 +581,7 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
 
       <div>
         <p className="mb-1.5 text-xs font-bold text-slate-700">
-          Thực hiện lặp lại phép thử ngẫu nhiên
+          Tung / Gieo 3D lặp lại ngẫu nhiên
         </p>
         <div className="grid grid-cols-3 gap-1.5">
           {TRIAL_BATCHES.map((batch) => (
@@ -316,7 +589,7 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
               key={batch}
               type="button"
               onClick={() => runBatchTrials(batch)}
-              className="rounded-xl bg-violet-600 px-2.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-violet-700 active:scale-[0.98]"
+              className="cursor-pointer rounded-xl bg-violet-600 px-2.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-violet-700 active:scale-[0.98]"
             >
               +{batch} lần
             </button>
@@ -325,7 +598,7 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
             type="button"
             onClick={handleClearCurrentTrials}
             disabled={stats.totalN === 0}
-            className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
+            className="cursor-pointer rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
           >
             Xóa đợt này
           </button>
@@ -368,14 +641,12 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
             ? activeEvent.check(stats.lastOutcome)
               ? "Lần vừa thử: Sự kiện CÓ xảy ra"
               : "Lần vừa thử: Sự kiện KHÔNG xảy ra"
-            : "Chọn nút +1, +10, +50... để thử"
+            : "Chọn nút +1, +10, +50... để tung 3D"
         }
       />
       <MetricCard
         label="Xác suất thực nghiệm (k/N)"
-        value={
-          stats.totalN > 0 ? `${stats.eventCountK}/${stats.totalN}` : "—"
-        }
+        value={stats.totalN > 0 ? `${stats.eventCountK}/${stats.totalN}` : "—"}
         tone="amber"
         sub={
           stats.totalN > 0
@@ -400,6 +671,74 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
 
   const bottomPanel = (
     <div className="space-y-4">
+      {/* 2 biểu đồ Recharts: Tần số các kết quả & Diễn biến xác suất thực nghiệm k/N theo N */}
+      <div className="grid gap-3 md:grid-cols-2">
+        <div className="rounded-2xl border border-slate-200 bg-white p-3">
+          <p className="mb-1 text-xs font-bold text-slate-700">
+            Biểu đồ cột tần số xuất hiện (N = {stats.totalN})
+          </p>
+          <div className="h-44 w-full">
+            {mounted && (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={stats.freqData}
+                  margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="face" tick={{ fontSize: 11 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <Tooltip
+                    formatter={(value) => [`${value} lần`, "Số lần xuất hiện"]}
+                  />
+                  <Bar dataKey="count" fill="#7c3aed" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-3">
+          <p className="mb-1 text-xs font-bold text-slate-700">
+            Xác suất thực nghiệm k/N khi số lần thử N tăng dần
+          </p>
+          <div className="h-44 w-full">
+            {mounted && (
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart
+                  data={
+                    stats.series.length > 0
+                      ? stats.series
+                      : [{ n: 0, ratio: 0 }]
+                  }
+                  margin={{ top: 8, right: 12, left: -14, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="n" tick={{ fontSize: 11 }} />
+                  <YAxis domain={[0, 1]} tick={{ fontSize: 11 }} />
+                  <Tooltip
+                    formatter={(value) => [value, "Tỉ số k/N"]}
+                    labelFormatter={(label) => `Sau N = ${label} lần thử`}
+                  />
+                  <ReferenceLine
+                    y={activeEvent.expectedRatio}
+                    stroke="#10b981"
+                    strokeDasharray="5 4"
+                    strokeWidth={1.8}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="ratio"
+                    stroke="#7c3aed"
+                    strokeWidth={2.2}
+                    dot={stats.series.length <= 20}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Bảng kiểm đếm tần số từng mặt */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4">
         <h4 className="mb-2.5 text-xs font-extrabold tracking-wide text-slate-700 uppercase">
@@ -412,7 +751,10 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
               <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                 <th className="px-3 py-2 font-bold">Kết quả có thể</th>
                 {stats.freqData.map((row) => (
-                  <th key={row.face} className="px-3 py-2 text-center font-bold">
+                  <th
+                    key={row.face}
+                    className="px-3 py-2 text-center font-bold"
+                  >
                     {row.face}
                   </th>
                 ))}
@@ -463,201 +805,58 @@ export default function Toan6XacSuatThucNghiemSim({ experiment }) {
           { key: "empirical", label: "Xác suất thực nghiệm (k/N)" },
         ]}
         rows={logs}
-        emptyText="Thực hiện phép thử ở các mốc 10, 50, 200, 1000 lần rồi nhấn 'Ghi số liệu' để so sánh."
+        emptyText="Tung đồng xu / gieo xúc xắc 3D ở các mốc 10, 50, 200, 1000 lần rồi nhấn 'Ghi số liệu' để so sánh."
       />
     </div>
   );
 
   return (
     <SimulationShell
-      title={experiment?.title || "Phép thử nghiệm, sự kiện và xác suất thực nghiệm"}
-      subtitle="Thực hành lặp lại phép thử ngẫu nhiên, lập bảng kiểm đếm tần số và khảo sát tỉ số xác suất thực nghiệm k/N"
-      badge="Toán 6 • Thống kê & Xác suất thực nghiệm"
-      activities={ACTIVITIES}
+      title={
+        experiment?.title || "Phép thử nghiệm, sự kiện và xác suất thực nghiệm"
+      }
+      subtitle="Bàn xác suất 3D: tung đồng xu kim loại và gieo xúc xắc 6 mặt trực tiếp trong không gian 3 chiều, kết hợp bảng kiểm đếm và biểu đồ hội tụ k/N."
+      badge="Toán 6 • Xác suất 3D"
+      activities={experiment?.activities || ACTIVITIES}
       activeActivityId={activityId}
       onActivityChange={setActivityId}
       onRecord={handleRecord}
       onReset={handleReset}
       controls={controls}
       metrics={metrics}
-      steps={steps}
-      currentStep={currentStep}
       bottomPanel={bottomPanel}
     >
-      <div className="space-y-4">
-        {/* Khu vực hiển thị trực quan vật dụng thử & chuỗi kết quả gần nhất */}
-        <div className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row">
-          <div className="flex items-center gap-4">
-            {isCoin ? (
-              <div
-                className={`flex h-20 w-20 shrink-0 flex-col items-center justify-center rounded-full border-4 shadow-md transition ${
-                  stats.lastOutcome === "N"
-                    ? "border-amber-400 bg-gradient-to-br from-amber-100 to-amber-300 text-amber-950"
-                    : "border-sky-400 bg-gradient-to-br from-sky-100 to-sky-300 text-sky-950"
-                }`}
-              >
-                <span className="text-2xl font-black">
-                  {stats.lastOutcome || "S / N"}
+      <div className="space-y-2.5">
+        <ThreeStage
+          sceneKey={activityId}
+          height={315}
+          cameraPosition={[0, 2.75, 3.45]}
+          cameraTarget={[0, 0.35, 0]}
+          onSetup={setupThreeScene}
+        />
+
+        {stats.recentOutcomes.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
+            <span className="font-bold text-slate-600">
+              {stats.recentOutcomes.length} lần gần nhất:
+            </span>
+            {stats.recentOutcomes.map((val, idx) => {
+              const hit = activeEvent.check(val);
+              return (
+                <span
+                  key={idx}
+                  className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-[11px] font-extrabold ${
+                    hit
+                      ? "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {val}
                 </span>
-                <span className="text-[10px] font-bold">
-                  {stats.lastOutcome === "S"
-                    ? "MẶT SẤP"
-                    : stats.lastOutcome === "N"
-                      ? "MẶT NGỬA"
-                      : "ĐỒNG XU"}
-                </span>
-              </div>
-            ) : (
-              <svg
-                viewBox="0 0 100 100"
-                className="h-20 w-20 shrink-0 rounded-2xl border-2 border-violet-300 bg-gradient-to-br from-white to-violet-50 shadow-md"
-              >
-                <rect
-                  x="6"
-                  y="6"
-                  width="88"
-                  height="88"
-                  rx="18"
-                  fill="#ffffff"
-                  stroke="#7c3aed"
-                  strokeWidth="3"
-                />
-                {(DICE_PIPS[stats.lastOutcome || 6] || DICE_PIPS[6]).map(
-                  ([cx, cy], i) => (
-                    <circle
-                      key={i}
-                      cx={cx}
-                      cy={cy}
-                      r="8"
-                      fill={stats.lastOutcome === 1 || stats.lastOutcome === 4 ? "#dc2626" : "#1e1b4b"}
-                    />
-                  )
-                )}
-              </svg>
-            )}
-
-            <div>
-              <p className="text-xs font-bold text-violet-700 uppercase">
-                {activeEvent.label}
-              </p>
-              <p className="mt-0.5 text-lg font-extrabold text-slate-900">
-                {stats.totalN > 0
-                  ? `k / N = ${stats.eventCountK} / ${stats.totalN} ≈ ${stats.empiricalDecimal}`
-                  : "Nhấn +1, +10, +50... ở cột phải để bắt đầu phép thử"}
-              </p>
-              <p className="mt-0.5 text-xs text-slate-500">
-                {stats.totalN > 0
-                  ? `Chuỗi ${stats.recentOutcomes.length} lần thử gần nhất:`
-                  : "Mỗi đợt thử là ngẫu nhiên; kết quả giữa các đợt có thể khác nhau."}
-              </p>
-              {stats.recentOutcomes.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {stats.recentOutcomes.map((val, idx) => {
-                    const hit = activeEvent.check(val);
-                    return (
-                      <span
-                        key={idx}
-                        className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-[11px] font-extrabold ${
-                          hit
-                            ? "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300"
-                            : "bg-slate-100 text-slate-600"
-                        }`}
-                      >
-                        {val}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+              );
+            })}
           </div>
-        </div>
-
-        {/* 2 biểu đồ Recharts: Tần số các kết quả & Diễn biến xác suất thực nghiệm k/N theo N */}
-        <div className="grid gap-3 md:grid-cols-2">
-          <div className="rounded-2xl border border-slate-200 bg-white p-3">
-            <p className="mb-1 text-xs font-bold text-slate-700">
-              Biểu đồ cột tần số xuất hiện (N = {stats.totalN})
-            </p>
-            <div className="h-48 w-full">
-              {mounted && (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={stats.freqData}
-                    margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="face" tick={{ fontSize: 11 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip
-                      formatter={(value) => [`${value} lần`, "Số lần xuất hiện"]}
-                    />
-                    <Bar
-                      dataKey="count"
-                      fill="#7c3aed"
-                      radius={[6, 6, 0, 0]}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-3">
-            <p className="mb-1 text-xs font-bold text-slate-700">
-              Xác suất thực nghiệm k/N khi số lần thử N tăng dần
-            </p>
-            <div className="h-48 w-full">
-              {mounted && (
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={
-                      stats.series.length > 0
-                        ? stats.series
-                        : [{ n: 0, ratio: 0 }]
-                    }
-                    margin={{ top: 8, right: 12, left: -14, bottom: 0 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis
-                      dataKey="n"
-                      tick={{ fontSize: 11 }}
-                      label={{
-                        value: "N",
-                        position: "insideBottomRight",
-                        offset: -2,
-                        fontSize: 10,
-                      }}
-                    />
-                    <YAxis domain={[0, 1]} tick={{ fontSize: 11 }} />
-                    <Tooltip
-                      formatter={(value) => [value, "Tỉ số k/N"]}
-                      labelFormatter={(label) => `Sau N = ${label} lần thử`}
-                    />
-                    <ReferenceLine
-                      y={activeEvent.expectedRatio}
-                      stroke="#10b981"
-                      strokeDasharray="5 4"
-                      strokeWidth={1.8}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="ratio"
-                      stroke="#7c3aed"
-                      strokeWidth={2.2}
-                      dot={stats.series.length <= 20}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-            <p className="mt-1 text-[11px] text-slate-500">
-              Đường nét đứt màu xanh lá ({activeEvent.expectedRatio}) là giá trị
-              mà tỉ số <strong className="text-slate-700">k/N</strong> dao động
-              ổn định xung quanh khi N tăng lên đủ lớn.
-            </p>
-          </div>
-        </div>
+        )}
       </div>
     </SimulationShell>
   );
