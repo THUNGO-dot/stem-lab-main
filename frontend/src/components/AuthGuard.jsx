@@ -39,12 +39,12 @@ export default function AuthGuard({
           </div>
 
           <h1 className="mt-4 text-xl font-extrabold text-text-primary sm:text-2xl">
-            Đăng nhập để tiếp tục học
+            Đăng nhập để tiếp tục
           </h1>
 
           <p className="mt-2 text-sm leading-relaxed text-text-muted">
-            Bạn cần có tài khoản STEM Lab để xem danh sách bài học chi tiết,
-            thực hành thí nghiệm mô phỏng và làm câu hỏi củng cố.
+            Bạn cần đăng nhập tài khoản STEM Lab để truy cập trang này và lưu
+            lại tiến độ học tập của mình.
           </p>
 
           <div className="mt-6 flex flex-col justify-center gap-2.5 sm:flex-row">

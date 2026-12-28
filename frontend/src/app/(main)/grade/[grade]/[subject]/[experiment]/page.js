@@ -1,5 +1,4 @@
 import { notFound } from "next/navigation";
-import AuthGuard from "@/components/AuthGuard";
 import LessonDetailView from "@/components/grade/LessonDetailView";
 import ScrollToTopButton from "@/components/ScrollToTopButton";
 import {
@@ -30,10 +29,7 @@ export default async function ExperimentLessonPage({ params }) {
   if (!data) notFound();
 
   return (
-    <AuthGuard
-      fallbackHref={`/lop-${grade}`}
-      fallbackLabel={`Quay lại Chọn môn học Lớp ${grade}`}
-    >
+    <>
       <LessonDetailView
         grade={grade}
         subject={data.subject}
@@ -42,6 +38,6 @@ export default async function ExperimentLessonPage({ params }) {
         experiment={data.experiment}
       />
       <ScrollToTopButton />
-    </AuthGuard>
+    </>
   );
 }

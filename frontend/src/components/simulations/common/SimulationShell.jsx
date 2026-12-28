@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import Link from "next/link";
+import { useAuth } from "@/contexts/AuthContext";
 import {
   getSimulationActivityProgress,
   markSimulationActivityCompleted,
@@ -56,6 +57,7 @@ export default function SimulationShell({
   bottomPanel,
   children,
 }) {
+  const { isAuthenticated } = useAuth();
   const simCtx = useSimulationContext();
   const resolvedExperimentId =
     propExperimentId || simCtx?.experiment?.id || null;
@@ -100,26 +102,33 @@ export default function SimulationShell({
       ? normalizedActivities[currentActivityIndex + 1]
       : null;
 
-  const simProgress = useMemo(
-    () =>
-      getSimulationActivityProgress(
-        progressStore,
-        resolvedExperimentId,
-        allActivityIds,
-        allActivityIds.length
-      ),
-    [progressStore, resolvedExperimentId, allActivityIds]
-  );
+  const simProgress = useMemo(() => {
+    if (!isAuthenticated) {
+      return {
+        completedIds: [],
+        completedCount: 0,
+        totalCount: allActivityIds.length,
+        percent: 0,
+        unitWeight: Math.round((100 / Math.max(1, allActivityIds.length)) * 10) / 10,
+        isAllCompleted: false,
+      };
+    }
+    return getSimulationActivityProgress(
+      progressStore,
+      resolvedExperimentId,
+      allActivityIds,
+      allActivityIds.length
+    );
+  }, [isAuthenticated, progressStore, resolvedExperimentId, allActivityIds]);
 
-  const isCurrentActivityDone = simProgress.completedIds.includes(
-    currentActivity.id
-  );
+  const isCurrentActivityDone =
+    isAuthenticated && simProgress.completedIds.includes(currentActivity.id);
 
-  // Cách 1: Bấm "Ghi số liệu" thành công -> tự động ghi nhận hoàn thành thí nghiệm hiện tại
+  // Cách 1: Bấm "Ghi số liệu" thành công -> tự động ghi nhận hoàn thành (chỉ lưu khi đã đăng nhập)
   const handleWrappedRecord = () => {
     if (!onRecord) return;
     const result = onRecord();
-    if (result !== false && resolvedExperimentId) {
+    if (result !== false && resolvedExperimentId && isAuthenticated) {
       markSimulationActivityCompleted(
         resolvedExperimentId,
         currentActivity.id,
@@ -128,9 +137,9 @@ export default function SimulationShell({
     }
   };
 
-  // Cách 2: Bấm nút hoàn thành -> đánh dấu xanh & nhảy sang thí nghiệm kế tiếp
+  // Cách 2: Bấm nút hoàn thành -> đánh dấu xanh (khi đã đăng nhập) & nhảy sang thí nghiệm kế tiếp
   const handleCompleteCurrentAndAdvance = () => {
-    if (resolvedExperimentId) {
+    if (resolvedExperimentId && isAuthenticated) {
       markSimulationActivityCompleted(
         resolvedExperimentId,
         currentActivity.id,
@@ -143,7 +152,7 @@ export default function SimulationShell({
   };
 
   const handleToggleCurrentDone = () => {
-    if (!resolvedExperimentId) return;
+    if (!resolvedExperimentId || !isAuthenticated) return;
     toggleSimulationActivityCompleted(
       resolvedExperimentId,
       currentActivity.id,
@@ -152,7 +161,7 @@ export default function SimulationShell({
   };
 
   const handleResetProgress = () => {
-    if (!resolvedExperimentId) return;
+    if (!resolvedExperimentId || !isAuthenticated) return;
     resetSimulationActivityProgress(
       resolvedExperimentId,
       allActivityIds.length
@@ -250,14 +259,24 @@ export default function SimulationShell({
             </span>
           </div>
 
-          {simProgress.completedCount > 0 && resolvedExperimentId && (
-            <button
-              type="button"
-              onClick={handleResetProgress}
-              className="cursor-pointer text-[11px] font-semibold text-text-muted underline decoration-slate-300 underline-offset-2 transition-colors hover:text-rose-600"
+          {isAuthenticated ? (
+            simProgress.completedCount > 0 &&
+            resolvedExperimentId && (
+              <button
+                type="button"
+                onClick={handleResetProgress}
+                className="cursor-pointer text-[11px] font-semibold text-text-muted underline decoration-slate-300 underline-offset-2 transition-colors hover:text-rose-600"
+              >
+                Làm lại tiến trình
+              </button>
+            )
+          ) : (
+            <Link
+              href="/dang-nhap"
+              className="rounded-full border border-primary/30 bg-secondary-light/70 px-2.5 py-0.5 text-[11px] font-semibold text-primary-dark transition-colors hover:bg-primary hover:text-white"
             >
-              Làm lại tiến trình
-            </button>
+              Đăng nhập để lưu tiến độ
+            </Link>
           )}
         </div>
 
@@ -381,11 +400,13 @@ export default function SimulationShell({
                 </span>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-text-secondary sm:text-xs">
-                {isCurrentActivityDone
-                  ? "Đã hoàn thành thí nghiệm này."
-                  : onRecord
-                    ? `Thực hành và bấm "＋ ${recordLabel}" hoặc nhấn nút hoàn thành bên cạnh để chuyển tiếp.`
-                    : "Thực hành trên mô phỏng rồi nhấn hoàn thành để chuyển sang phần tiếp theo."}
+                {!isAuthenticated
+                  ? "Bạn đang thực hành ở chế độ khách. Đăng nhập tài khoản học sinh để lưu lại tiến độ hoàn thành."
+                  : isCurrentActivityDone
+                    ? "Đã hoàn thành thí nghiệm này."
+                    : onRecord
+                      ? `Thực hành và bấm "＋ ${recordLabel}" hoặc nhấn nút hoàn thành bên cạnh để chuyển tiếp.`
+                      : "Thực hành trên mô phỏng rồi nhấn hoàn thành để chuyển sang phần tiếp theo."}
               </p>
             </div>
 
@@ -400,7 +421,25 @@ export default function SimulationShell({
                 </button>
               )}
 
-              {!isCurrentActivityDone ? (
+              {!isAuthenticated ? (
+                <>
+                  {nextActivity && onActivityChange && (
+                    <button
+                      type="button"
+                      onClick={() => onActivityChange(nextActivity.id)}
+                      className="cursor-pointer rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-2xs transition-all hover:border-primary hover:bg-primary hover:text-white"
+                    >
+                      Sang thí nghiệm {currentActivityIndex + 2} →
+                    </button>
+                  )}
+                  <Link
+                    href="/dang-nhap"
+                    className="rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-primary-hover"
+                  >
+                    Đăng nhập để lưu tiến độ
+                  </Link>
+                </>
+              ) : !isCurrentActivityDone ? (
                 <button
                   type="button"
                   onClick={handleCompleteCurrentAndAdvance}

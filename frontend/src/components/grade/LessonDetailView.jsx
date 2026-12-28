@@ -2,6 +2,8 @@
 
 import { createElement, useMemo, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useAuth } from "@/contexts/AuthContext";
 import { SIMULATION_REGISTRY } from "@/components/simulations/registry";
 import {
   ActivityTabs,
@@ -102,6 +104,12 @@ export default function LessonDetailView({
   experiment,
   lessonContent = null,
 }) {
+  const pathname = usePathname();
+  const { isAuthenticated } = useAuth();
+  const loginHref = pathname
+    ? `/dang-nhap?redirect=${encodeURIComponent(pathname)}`
+    : "/dang-nhap";
+
   const [activeTab, setActiveTab] = useState("overview");
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [submittedQuiz, setSubmittedQuiz] = useState(false);
@@ -130,15 +138,26 @@ export default function LessonDetailView({
         ? experiment.activities.map((a) => a.id)
         : null;
     const fallbackTotal = validIds ? validIds.length : 1;
+    if (!isAuthenticated) {
+      return {
+        completedIds: [],
+        completedCount: 0,
+        totalCount: fallbackTotal,
+        percent: 0,
+        unitWeight: Math.round((100 / Math.max(1, fallbackTotal)) * 10) / 10,
+        isAllCompleted: false,
+      };
+    }
     return getSimulationActivityProgress(
       progressStore,
       experiment.id,
       validIds,
       fallbackTotal
     );
-  }, [progressStore, experiment.id, experiment.activities]);
+  }, [isAuthenticated, progressStore, experiment.id, experiment.activities]);
 
   const completedSections = useMemo(() => {
+    if (!isAuthenticated) return [];
     const raw = Array.isArray(progressStore[experiment.id])
       ? progressStore[experiment.id]
       : [];
@@ -146,7 +165,7 @@ export default function LessonDetailView({
     return simProgress.isAllCompleted
       ? [...withoutSim, "simulation"]
       : withoutSim;
-  }, [progressStore, experiment.id, simProgress.isAllCompleted]);
+  }, [isAuthenticated, progressStore, experiment.id, simProgress.isAllCompleted]);
 
   const completedCount = TABS.filter((t) =>
     completedSections.includes(t.id)
@@ -155,20 +174,22 @@ export default function LessonDetailView({
     (completedSections.includes("overview") ? 1 : 0) +
     simProgress.completedCount / Math.max(1, simProgress.totalCount) +
     (completedSections.includes("quiz") ? 1 : 0);
-  const progressPercent =
-    completedCount === TABS.length
+  const progressPercent = !isAuthenticated
+    ? 0
+    : completedCount === TABS.length
       ? 100
       : Math.round((weightedCompletedUnits / TABS.length) * 1000) / 10;
-  const isLessonCompleted = completedCount === TABS.length;
+  const isLessonCompleted = isAuthenticated && completedCount === TABS.length;
 
   const completedLessonsInSubject = useMemo(() => {
+    if (!isAuthenticated) return 0;
     return experiments.filter((item) => {
       const done = progressStore[item.id];
       return (
         Array.isArray(done) && TABS.every((tab) => done.includes(tab.id))
       );
     }).length;
-  }, [experiments, progressStore]);
+  }, [isAuthenticated, experiments, progressStore]);
 
   const SimulationComponent = SIMULATION_REGISTRY[experiment.id] || null;
   const hasRealSim = Boolean(SimulationComponent);
@@ -222,11 +243,15 @@ export default function LessonDetailView({
 
   const handleSubmitQuiz = () => {
     setSubmittedQuiz(true);
-    markSectionCompleted(experiment.id, "quiz");
+    if (isAuthenticated) {
+      markSectionCompleted(experiment.id, "quiz");
+    }
   };
 
   const handleCompleteAndNext = (sectionId, nextTabId) => {
-    markSectionCompleted(experiment.id, sectionId);
+    if (isAuthenticated) {
+      markSectionCompleted(experiment.id, sectionId);
+    }
     if (nextTabId) setActiveTab(nextTabId);
   };
 
@@ -537,37 +562,59 @@ export default function LessonDetailView({
                       {completedSections.includes("overview") ? "✓" : "1"}
                     </span>
                     <span className="text-xs font-semibold text-text-primary sm:text-sm">
-                      {completedSections.includes("overview")
-                        ? "Đã hoàn thành mục Tổng quan & Lý thuyết"
-                        : "Đánh dấu hoàn thành sau khi đọc xong phần lý thuyết"}
+                      {!isAuthenticated
+                        ? "Đăng nhập tài khoản học sinh để lưu tiến độ đọc lý thuyết"
+                        : completedSections.includes("overview")
+                          ? "Đã hoàn thành mục Tổng quan & Lý thuyết"
+                          : "Đánh dấu hoàn thành sau khi đọc xong phần lý thuyết"}
                     </span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        toggleSectionCompletion(experiment.id, "overview")
-                      }
-                      className={`cursor-pointer rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
-                        completedSections.includes("overview")
-                          ? "border-primary/40 bg-secondary-light text-primary-dark hover:bg-primary-light"
-                          : "border-border bg-surface text-text-secondary hover:border-primary/40 hover:text-primary"
-                      }`}
-                    >
-                      {completedSections.includes("overview")
-                        ? "✓ Đã hoàn thành"
-                        : "Đánh dấu hoàn thành"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleCompleteAndNext("overview", "simulation")
-                      }
-                      className="cursor-pointer rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-primary-hover"
-                    >
-                      Hoàn thành &amp; Sang mô phỏng →
-                    </button>
+                    {isAuthenticated ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            toggleSectionCompletion(experiment.id, "overview")
+                          }
+                          className={`cursor-pointer rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                            completedSections.includes("overview")
+                              ? "border-primary/40 bg-secondary-light text-primary-dark hover:bg-primary-light"
+                              : "border-border bg-surface text-text-secondary hover:border-primary/40 hover:text-primary"
+                          }`}
+                        >
+                          {completedSections.includes("overview")
+                            ? "✓ Đã hoàn thành"
+                            : "Đánh dấu hoàn thành"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCompleteAndNext("overview", "simulation")
+                          }
+                          className="cursor-pointer rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-primary-hover"
+                        >
+                          Hoàn thành &amp; Sang mô phỏng →
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <Link
+                          href={loginHref}
+                          className="rounded-xl border border-primary/40 bg-secondary-light/70 px-3.5 py-2 text-xs font-semibold text-primary-dark transition-colors hover:bg-primary hover:text-white"
+                        >
+                          Đăng nhập để lưu tiến độ
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("simulation")}
+                          className="cursor-pointer rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-primary-hover"
+                        >
+                          Sang mô phỏng →
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -802,7 +849,27 @@ export default function LessonDetailView({
                                   ← Trước
                                 </button>
                               )}
-                              {!curDone ? (
+                              {!isAuthenticated ? (
+                                <>
+                                  {nextAct && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setMockActiveActivityId(nextAct.id)
+                                      }
+                                      className="cursor-pointer rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-2xs transition-all hover:border-primary hover:bg-primary hover:text-white"
+                                    >
+                                      Sang thí nghiệm {curIdx + 2} →
+                                    </button>
+                                  )}
+                                  <Link
+                                    href={loginHref}
+                                    className="rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-2xs hover:bg-primary-hover"
+                                  >
+                                    Đăng nhập để lưu tiến độ
+                                  </Link>
+                                </>
+                              ) : !curDone ? (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1065,89 +1132,113 @@ export default function LessonDetailView({
                 <h2 className="text-xs font-extrabold uppercase tracking-wide text-text-primary sm:text-sm">
                   Tiến độ bài học
                 </h2>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                    isLessonCompleted
-                      ? "bg-primary text-white"
-                      : "bg-primary-light text-primary-dark"
-                  }`}
-                >
-                  {completedCount}/{TABS.length} mục ({progressPercent}%)
-                </span>
+                {isAuthenticated ? (
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      isLessonCompleted
+                        ? "bg-primary text-white"
+                        : "bg-primary-light text-primary-dark"
+                    }`}
+                  >
+                    {completedCount}/{TABS.length} mục ({progressPercent}%)
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                    Chế độ khách
+                  </span>
+                )}
               </div>
 
-              <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className="h-full rounded-full bg-primary transition-[width] duration-300"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
+              {isAuthenticated ? (
+                <>
+                  <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-primary transition-[width] duration-300"
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </div>
 
-              <ul className="mt-3 space-y-1.5">
-                {TABS.map((tab) => {
-                  const isDone = completedSections.includes(tab.id);
-                  const isSimTab = tab.id === "simulation";
-                  return (
-                    <li
-                      key={tab.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2 text-xs"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab(tab.id)}
-                        className={`cursor-pointer truncate text-left font-medium transition-colors hover:text-primary ${
-                          isDone
-                            ? "text-primary-dark line-through decoration-primary/50"
-                            : "text-text-secondary"
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-
-                      {isSimTab ? (
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab("simulation")}
-                          title="Tiến trình tính theo số thí nghiệm đã hoàn thành trong Phòng thí nghiệm ảo"
-                          className={`shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-extrabold transition-colors ${
-                            isDone
-                              ? "bg-emerald-600 text-white"
-                              : simProgress.completedCount > 0
-                                ? "bg-primary-light text-primary-dark"
-                                : "border border-slate-200 bg-surface text-text-muted hover:border-primary/40"
-                          }`}
+                  <ul className="mt-3 space-y-1.5">
+                    {TABS.map((tab) => {
+                      const isDone = completedSections.includes(tab.id);
+                      const isSimTab = tab.id === "simulation";
+                      return (
+                        <li
+                          key={tab.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2 text-xs"
                         >
-                          {isDone ? "✓ 100%" : `${simProgress.percent}%`}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            toggleSectionCompletion(experiment.id, tab.id)
-                          }
-                          aria-label={
-                            isDone
-                              ? `Bỏ đánh dấu hoàn thành mục ${tab.label}`
-                              : `Đánh dấu hoàn thành mục ${tab.label}`
-                          }
-                          className={`flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border text-[11px] font-bold transition-colors ${
-                            isDone
-                              ? "border-primary bg-primary text-white"
-                              : "border-slate-300 bg-surface text-transparent hover:border-primary"
-                          }`}
-                        >
-                          ✓
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab(tab.id)}
+                            className={`cursor-pointer truncate text-left font-medium transition-colors hover:text-primary ${
+                              isDone
+                                ? "text-primary-dark line-through decoration-primary/50"
+                                : "text-text-secondary"
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
 
-              {isLessonCompleted && (
-                <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-center text-xs font-bold text-emerald-800">
-                  🎉 Bạn đã hoàn thành bài học này!
-                </p>
+                          {isSimTab ? (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab("simulation")}
+                              title="Tiến trình tính theo số thí nghiệm đã hoàn thành trong Phòng thí nghiệm ảo"
+                              className={`shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-extrabold transition-colors ${
+                                isDone
+                                  ? "bg-emerald-600 text-white"
+                                  : simProgress.completedCount > 0
+                                    ? "bg-primary-light text-primary-dark"
+                                    : "border border-slate-200 bg-surface text-text-muted hover:border-primary/40"
+                              }`}
+                            >
+                              {isDone ? "✓ 100%" : `${simProgress.percent}%`}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleSectionCompletion(experiment.id, tab.id)
+                              }
+                              aria-label={
+                                isDone
+                                  ? `Bỏ đánh dấu hoàn thành mục ${tab.label}`
+                                  : `Đánh dấu hoàn thành mục ${tab.label}`
+                              }
+                              className={`flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border text-[11px] font-bold transition-colors ${
+                                isDone
+                                  ? "border-primary bg-primary text-white"
+                                  : "border-slate-300 bg-surface text-transparent hover:border-primary"
+                              }`}
+                            >
+                              ✓
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  {isLessonCompleted && (
+                    <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-center text-xs font-bold text-emerald-800">
+                      🎉 Bạn đã hoàn thành bài học này!
+                    </p>
+                  )}
+                </>
+              ) : (
+                <div className="mt-3 space-y-3 rounded-xl border border-dashed border-primary/35 bg-secondary-light/45 p-3.5 text-xs">
+                  <p className="leading-relaxed text-text-secondary">
+                    Bạn có thể tự do xem lý thuyết và thực hành mô phỏng. Hãy{" "}
+                    <strong className="text-text-primary">đăng nhập</strong> để
+                    lưu lại tiến độ học tập của mình.
+                  </p>
+                  <Link
+                    href={loginHref}
+                    className="inline-flex w-full items-center justify-center rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-primary-hover"
+                  >
+                    Đăng nhập để lưu tiến độ
+                  </Link>
+                </div>
               )}
             </div>
 
