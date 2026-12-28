@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import AuthGuard from "@/components/AuthGuard";
 import ScrollToTopButton from "@/components/ScrollToTopButton";
 import SubjectDetailView from "@/components/grade/SubjectDetailView";
 import {
@@ -29,7 +30,10 @@ export default async function GradeSubjectPage({ params }) {
   if (!data) notFound();
 
   return (
-    <>
+    <AuthGuard
+      fallbackHref={`/lop-${grade}`}
+      fallbackLabel={`Quay lại Chọn môn học Lớp ${grade}`}
+    >
       <SubjectDetailView
         grade={grade}
         subject={data.subject}
@@ -38,6 +42,6 @@ export default async function GradeSubjectPage({ params }) {
         otherSubjects={data.otherSubjects}
       />
       <ScrollToTopButton />
-    </>
+    </AuthGuard>
   );
 }

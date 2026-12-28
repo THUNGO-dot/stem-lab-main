@@ -11,6 +11,18 @@ const nextConfig = {
         destination: "/login",
       },
       {
+        source: "/quen-mat-khau",
+        destination: "/forgot-password",
+      },
+      {
+        source: "/chinh-sach-bao-ve-du-lieu-ca-nhan",
+        destination: "/privacy-policy",
+      },
+      {
+        source: "/ho-so",
+        destination: "/profile",
+      },
+      {
         source: "/lop-:grade(6|7|8|9)",
         destination: "/grade/:grade",
       },
