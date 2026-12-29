@@ -5,6 +5,7 @@ import {
   getAllGradeExperimentParams,
   getGradeExperimentData,
 } from "@/constants/gradeCatalog";
+import { getLessonContentById } from "@/constants/theory";
 
 export const dynamicParams = false;
 
@@ -28,6 +29,8 @@ export default async function ExperimentLessonPage({ params }) {
   const data = getGradeExperimentData(grade, subjectSlug, experimentId);
   if (!data) notFound();
 
+  const lessonContent = getLessonContentById(data.experiment.id);
+
   return (
     <>
       <LessonDetailView
@@ -36,6 +39,7 @@ export default async function ExperimentLessonPage({ params }) {
         branches={data.branches}
         experiments={data.experiments}
         experiment={data.experiment}
+        lessonContent={lessonContent}
       />
       <ScrollToTopButton />
     </>

@@ -481,20 +481,110 @@ export default function LessonDetailView({
                   </div>
 
                   {lessonContent?.theory ? (
-                    <div className="mt-3.5 space-y-3 text-sm leading-relaxed text-text-secondary">
-                      {lessonContent.theory.map((block, i) => (
-                        <div
-                          key={block.heading || i}
-                          className="rounded-xl border border-border/70 bg-background p-4"
-                        >
-                          {block.heading && (
-                            <h3 className="text-sm font-bold text-text-primary">
-                              {block.heading}
-                            </h3>
-                          )}
-                          <p className="mt-1">{block.body}</p>
-                        </div>
-                      ))}
+                    <div className="mt-4 space-y-4 text-sm leading-relaxed text-text-secondary">
+                      {lessonContent.theory.map((block, i) => {
+                        const isFormula = block.type === "formula";
+                        const isPitfall = block.type === "pitfall";
+                        const cardTone = isFormula
+                          ? "border-sky-200/80 bg-sky-50/45"
+                          : isPitfall
+                            ? "border-amber-200/80 bg-amber-50/45"
+                            : "border-border/80 bg-background/80";
+                        const titleTone = isFormula
+                          ? "text-sky-900"
+                          : isPitfall
+                            ? "text-amber-900"
+                            : "text-primary-dark";
+
+                        return (
+                          <div
+                            key={block.heading || i}
+                            className={`rounded-xl border p-4 sm:p-5 ${cardTone}`}
+                          >
+                            {block.heading && (
+                              <h3
+                                className={`text-sm font-extrabold sm:text-[15px] ${titleTone}`}
+                              >
+                                {block.heading}
+                              </h3>
+                            )}
+
+                            {block.body && (
+                              <p className="mt-1.5 text-xs leading-relaxed text-text-secondary sm:text-sm">
+                                {block.body}
+                              </p>
+                            )}
+
+                            {Array.isArray(block.formulas) &&
+                              block.formulas.length > 0 && (
+                                <div className="mt-3 space-y-2.5">
+                                  {block.formulas.map((f, fIdx) => (
+                                    <div
+                                      key={f.expression || fIdx}
+                                      className="rounded-xl border border-sky-200/80 bg-surface p-3.5 shadow-2xs"
+                                    >
+                                      <p className="font-mono text-xs font-extrabold text-sky-900 sm:text-sm">
+                                        {f.expression}
+                                      </p>
+                                      {f.meaning && (
+                                        <p className="mt-1 text-xs font-semibold text-text-primary">
+                                          {f.meaning}
+                                        </p>
+                                      )}
+                                      {f.units && (
+                                        <p className="mt-0.5 text-xs text-text-secondary">
+                                          <span className="font-semibold text-text-primary">
+                                            Đơn vị / Ghi chú:{" "}
+                                          </span>
+                                          {f.units}
+                                        </p>
+                                      )}
+                                      {f.condition && (
+                                        <p className="mt-0.5 text-xs text-sky-800">
+                                          <span className="font-semibold">
+                                            Điều kiện áp dụng:{" "}
+                                          </span>
+                                          {f.condition}
+                                        </p>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                            {Array.isArray(block.points) &&
+                              block.points.length > 0 && (
+                                <ul className="mt-3 space-y-2">
+                                  {block.points.map((pt, pIdx) => (
+                                    <li
+                                      key={pt.label || pIdx}
+                                      className="flex items-start gap-2 text-xs leading-relaxed text-text-secondary sm:text-sm"
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
+                                          isPitfall
+                                            ? "bg-amber-500"
+                                            : isFormula
+                                              ? "bg-sky-600"
+                                              : "bg-primary"
+                                        }`}
+                                      />
+                                      <span>
+                                        {pt.label && (
+                                          <strong className="text-text-primary">
+                                            {pt.label}:{" "}
+                                          </strong>
+                                        )}
+                                        {pt.text}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
